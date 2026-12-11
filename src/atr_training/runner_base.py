@@ -50,6 +50,7 @@ from atr_training.contracts import (
     utcnow,
 )
 from atr_training.convergence import check_convergence, guaranteed_epochs, plan_steps
+from atr_training.share_backup import BackupError, as_seen_on_service_hosts, back_up
 from atr_training.gpu import Peak, PeakSampler, read_ledger
 from atr_training.heldout import load_heldout
 from atr_training.hf_source import (data_files_for, granularity_files,
@@ -1637,6 +1638,48 @@ class BasePipeline(ABC):
             corpora=corpora, granularity=granularity,
             cer=None if metrics is None else metrics.cer)
 
+    def _slurm_registration_note(self, job: TrainJob, spec: dict[str, Any],
+                                 weights_dir: Path, slurm_job: str) -> str:
+        """The record's ``registration`` for a Slurm job, after backing up its weights.
+
+        Scratch forgets in 30 days (#440), so the weights are copied to
+        ``share_backup_root`` first (#441) and the note names that copy, as
+        asteraix sees it. A failed or unconfigured copy does not fail the run —
+        training and test succeeded, and the weights are still on scratch — but
+        the note says so first, with the deadline, where nobody can miss it.
+        """
+        head = (f"not registered: this ran as Slurm job {slurm_job}, and a Slurm job "
+                "never writes the registry (#17). ")
+        backup_root = self.settings.share_backup_root
+        problem = None
+        if backup_root is None:
+            problem = "no share_backup_root is set (ATR_TRAIN_SHARE_BACKUP_ROOT)"
+        else:
+            try:
+                copy = back_up(weights_dir, backup_root, str(spec["id"]))
+            except (BackupError, OSError) as exc:
+                problem = f"the copy to {backup_root} failed: {exc}"
+                logger.error("register: weights NOT backed up to the share: {}", exc)
+            else:
+                job.share_copy = str(copy)
+                seen = as_seen_on_service_hosts(copy)
+                # The served copy belongs in the share's trained/, beside the
+                # registry (docs/ASTERAIX_AND_UBELIX.md, step 2): the backup
+                # directory is a staging area, and was emptied once by hand.
+                served = (self.settings.registry_root.parent / "training_folder" / "trained"
+                          / str(spec["id"]))
+                logger.info("register: weights backed up to {} (checked file by file)", copy)
+                return (head + f"The weights and metadata.json were copied to {copy} and "
+                        f"checked file by file (#441); on asteraix that is {seen}. To serve "
+                        f"them, on asteraix:\ncp -r {seen} {served.parent}/\n"
+                        + manual_registration(self.settings.registry_root,
+                                              dict(spec, local_path=str(served))))
+        logger.error("register: the weights of {} are on scratch only: {}", spec.get("id"), problem)
+        return (head + f"THE WEIGHTS ARE ON SCRATCH ONLY ({problem}): {weights_dir}. Scratch "
+                "deletes them after 30 days without a change (#440). Copy that directory to "
+                "the share now, then register it there with local_path naming the copy:\n"
+                + manual_registration(self.settings.registry_root, spec))
+
     def _write_registration(self, job: TrainJob, spec: dict[str, Any],
                             weights_dir: Path, metrics: "Metrics | None" = None) -> Path | None:
         """Write ``trained/<id>.yaml``; a failure fails the job, and says so usefully.
@@ -1671,12 +1714,7 @@ class BasePipeline(ABC):
             # /mnt path does not exist there — so trying would fail a run whose
             # training and test both succeeded. asteraix registers after the job
             # ends; until that exists, the record says how to do it by hand.
-            job.registration = (
-                f"not registered: this ran as Slurm job {slurm_job}, and a Slurm job "
-                "never writes the registry (#17). The weights and metadata.json are at "
-                f"{weights_dir}. To serve them: copy that directory to the share, then "
-                "register it there with local_path naming the copy:\n"
-                + manual_registration(root, spec))
+            job.registration = self._slurm_registration_note(job, spec, weights_dir, slurm_job)
             logger.warning("register: skipped the registry — Slurm job {} (#17)", slurm_job)
             return None
         where = (f"Its weights are already at {weights_dir} (with metadata.json) — nothing "

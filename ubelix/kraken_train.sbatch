@@ -47,6 +47,8 @@ export HF_HOME=/storage/research/wbkolleg_dh_1/Textrecognition_Training/hf_hub
 export ATR_TRAIN_JOBS_ROOT=$S/runs/jobs
 export ATR_TRAIN_CHECKPOINT_ROOT=$S/runs/checkpoints
 export ATR_TRAIN_TRAINED_ROOT=$S/runs/trained
+# Where register copies the weights before scratch forgets them (#441, #440).
+export ATR_TRAIN_SHARE_BACKUP_ROOT=/storage/research/wbkolleg_dh_1/Textrecognition_Training/trained-ubelix
 export ATR_TRAIN_ARTEFACT_CACHE_ROOT=$S/expA/artefacts
 export PYTHONPATH=$REPO/src:$REPO/engines
 export ATR_TRAIN_VENVS_ROOT=/opt
@@ -63,6 +65,7 @@ run() {
     --env ATR_TRAIN_JOBS_ROOT="$ATR_TRAIN_JOBS_ROOT" \
     --env ATR_TRAIN_CHECKPOINT_ROOT="$ATR_TRAIN_CHECKPOINT_ROOT" \
     --env ATR_TRAIN_TRAINED_ROOT="$ATR_TRAIN_TRAINED_ROOT" \
+    --env ATR_TRAIN_SHARE_BACKUP_ROOT="$ATR_TRAIN_SHARE_BACKUP_ROOT" \
     --env ATR_TRAIN_ARTEFACT_CACHE_ROOT="$ATR_TRAIN_ARTEFACT_CACHE_ROOT" \
     --env PYTHONPATH="$PYTHONPATH" --env ATR_TRAIN_VENVS_ROOT=/opt \
     --env ATR_TRAIN_IMAGE_PYTHON="$ATR_TRAIN_IMAGE_PYTHON" \

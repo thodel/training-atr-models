@@ -1319,6 +1319,10 @@ class TrainJob(BaseModel):
     #: (#17) — asteraix registers after the job ends — and this says so, with the
     #: steps to register by hand until that exists.
     registration: str | None = None
+    #: Where a Slurm job's weights were copied on the share, checked file by
+    #: file, as UBELIX sees it (#441). None when no copy was made — the
+    #: ``registration`` note then says why, and that scratch forgets in 30 days.
+    share_copy: str | None = None
     promotion_reason: str | None = None
     #: Set when the step-count guard refused the configuration and ``force`` ran it
     #: anyway (#72) — so a CER from a run that was known not to converge is never

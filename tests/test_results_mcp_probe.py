@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import time
 from pathlib import Path
 
@@ -955,6 +956,46 @@ def test_deadlines_flag_an_expiring_artefact_with_a_live_claimant(cluster):
     assert answer["home"]["use_percent"] == "84%"
     assert {p["id"] for p in answer["scratch_purge"]} == {"20261001T090507Z-x-page-v1",
                                                           "20261001T092000Z-y-page-v1"}
+
+
+def _model(root: Path, name: str, files: dict, age_days: float) -> None:
+    folder = root / name
+    folder.mkdir(parents=True)
+    for rel, size in files.items():
+        f = folder / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(b"\0" * size)
+        t = time.time() - age_days * 86400
+        os.utime(f, (t, t))
+
+
+def test_deadlines_say_which_weights_are_on_scratch_only(cluster):
+    """#441: the 06.12. purge took every model nobody had copied (#440)."""
+    trained = cluster.scratch / "runs" / "trained"
+    backup = cluster.share / "trained-ubelix"
+    files = {"adapter_model.safetensors": 100, "metadata.json": 10}
+    _model(trained, "saved", files, age_days=25)
+    _model(backup, "saved", files, age_days=0)
+    _model(trained, "short-copy", files, age_days=20)
+    _model(backup, "short-copy", {"adapter_model.safetensors": 50, "metadata.json": 10}, 0)
+    _model(trained, "scratch-only", files, age_days=28)
+    (trained / "purged").mkdir(parents=True)
+    run = canned({"df": "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                        "rs_gpfs 375809638400 315634860032 60174778368 84% /storage\n"})
+    answer = probe.deadlines(run, cluster)
+    rows = {r["model_id"]: r for r in answer["weights"]}
+    assert rows["saved"]["backed_up"] is True and rows["saved"]["copy"].endswith("trained-ubelix/saved")
+    assert rows["short-copy"]["backed_up"] is False, "a copy at another size is no copy"
+    assert rows["scratch-only"]["backed_up"] is False and rows["scratch-only"]["copy"] is None
+    assert 1.5 < rows["scratch-only"]["purge_in_days"] < 2.5
+    assert answer["weights_emptied"] == ["purged"]
+
+
+def test_deadlines_without_a_trained_directory_list_no_weights(cluster):
+    run = canned({"df": "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                        "rs_gpfs 1 1 1 1% /storage\n"})
+    answer = probe.deadlines(run, cluster)
+    assert answer["weights"] == [] and answer["weights_emptied"] == []
 
 
 # ── log, report, slurm_job, checkout ────────────────────────────────────────
