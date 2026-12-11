@@ -150,7 +150,7 @@ One CIFS/GPFS filesystem, `wbkolleg_dh_1`, 12 T. Paths below are relative to
 | `training_folder/jobs/` | the asteraix service and its runners | the asteraix service; any trainer | the shared job store. 53 job directories, 1.8 TB, no purge (09.10.2026). UBELIX jobs are **not** here |
 | `training_folder/trained/MODEL_ID/` | the asteraix register stage | idhefix's engines, via `local_path` | the only place the gateway serves weights from |
 | `registry/models.yaml`, `registry/trained/*.yaml` | the gateway (curated), the asteraix register stage and gate (trained) | the gateway; asteraix for the curated-id check | one writer per file; a Slurm job never writes here |
-| `trained-ubelix/` | a person, copying from UBELIX scratch | a person, registering by hand on asteraix | 3.8 GB on 09.10.2026 |
+| `trained-ubelix/` | the Slurm job itself, staging its own weights from scratch in the register stage (since #441), and a person in the warning case | a person, registering by hand on asteraix | 3.8 GB on 09.10.2026 |
 | `eval_sets/german-medieval-v1/` | asteraix (`ketos compile`) | both | the durable copy of the held-out sets; kept outside the jobs tree on purpose ([EVAL_SETS.md](EVAL_SETS.md)) |
 | `hub/` | an old `HF_HOME` | nobody today | empty since 07.11.2026: its one dataset, `image-text_medieval-scripts_xiv-xv-xvi` (992 GB, the only local copy), was moved into `hf_hub/hub/` ([RESEARCH_STORAGE.md](RESEARCH_STORAGE.md) §11) |
 
@@ -298,15 +298,18 @@ have taken since September. Each step names the place it happens.
    hand.
 7. **Register the winner, from asteraix.** The next section.
 8. **Before the 30 days are up,** `deadlines()` says which scratch directories
-   are about to be purged. Weights that are going to be served belong on the
-   share or on the Hub by then.
+   are about to be purged. Since #441 it lists the runs whose weights still
+   live only on scratch as unsecured — the share copy the job staged in the
+   register stage is what keeps a run out of that list, and a run on it is the
+   warning that the copy is missing before, not after, the purge.
 
 ## A model's way from UBELIX to /models
 
-Today this is a hand procedure, and every step of it is on the asteraix side
-of the share. The decision of 16.09.2026 stands: **asteraix registers**, so
-that the registry has one writer, running where the same-filesystem check
-of the register stage is valid. The Slurm job never writes `registry/`.
+Since #441 the copy to the share is the job's own; what remains is a hand
+procedure, and every step of it is on the asteraix side of the share. The
+decision of 16.09.2026 stands: **asteraix registers**, so that the registry has
+one writer, running where the same-filesystem check of the register stage is
+valid. The Slurm job never writes `registry/`.
 
 1. **On UBELIX:** read the registration note, which names the weights and the
    YAML to write.
@@ -316,12 +319,17 @@ of the register stage is valid. The Slurm job never writes `registry/`.
        /scratch/network/users/$USER/runs/jobs/<job-id>/job.json
    ```
 
-2. **On UBELIX:** copy the weights directory to the share, under
-   `trained-ubelix/<model_id>/`. For the gateway it must end up under
-   `training_folder/trained/<model_id>/`, because idhefix's engines open the
-   `local_path` the registration names, under `/mnt/…`. `trained-ubelix/` is
-   the staging area; move or copy into `trained/` from asteraix, so that the
-   write happens on the filesystem the registration will name.
+2. **On UBELIX:** the job has already done the copy since #441 — its register
+   stage staged the weights directory to the share under
+   `trained-ubelix/<model_id>/` and verified file list and sizes; the record
+   names the copy in `model_path_share`, and the note's `local_path` is already
+   the `/mnt/…` spelling. Only when the note carries the warning that the share
+   was unreachable or not writable does a person copy by hand. For the gateway
+   the weights must end up under `training_folder/trained/<model_id>/`, because
+   idhefix's engines open the `local_path` the registration names, under
+   `/mnt/…`. `trained-ubelix/` is the staging area; move or copy into
+   `trained/` from asteraix, so that the write happens on the filesystem the
+   registration will name.
 3. **A VLM adapter has to be merged first.** vLLM 0.11 on idhefix cannot
    serve an adapter that touches the vision tower, so `scripts/merge_loras.py`
    in the serving repo turns adapter plus base into full weights. A kraken

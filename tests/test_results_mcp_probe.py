@@ -957,6 +957,45 @@ def test_deadlines_flag_an_expiring_artefact_with_a_live_claimant(cluster):
                                                           "20261001T092000Z-y-page-v1"}
 
 
+# ── the weights of terminal runs, against the 30-day scratch purge (#441) ───
+def test_deadlines_lists_the_runs_whose_weights_still_live_only_on_scratch(cluster):
+    """#441: a terminal run with a model_path and no verified share copy is
+    unsecured, with the purge its weights directory makes of it (gone: true once
+    the purge has taken them); a run whose copy the job verified is secured; a
+    running run and a run without weights are not listed at all."""
+    import os
+    unsecured = cluster.scratch / "weights" / "20261101T120000Z-ubelix-a-v1"
+    unsecured.mkdir(parents=True)
+    (unsecured / "a.mlmodel").write_bytes(b"WEIGHTS")
+    old = time.time() - 20 * 86400  # touched 20 days ago: purged in ten
+    os.utime(unsecured, (old, old))
+    touched = unsecured.stat().st_mtime
+    write_job(cluster.scratch, "20261101T120000Z-ubelix-a-v1",
+              extra={"model_path": str(unsecured)})
+    write_job(cluster.scratch, "20261001T120000Z-ubelix-b-v1",
+              extra={"model_path": str(cluster.scratch / "weights" / "gone-b-v1")})
+    secured_copy = cluster.share / "trained-ubelix" / "20260930T120000Z-ubelix-c-v1"
+    write_job(cluster.scratch, "20260930T120000Z-ubelix-c-v1",
+              extra={"model_path": str(cluster.scratch / "weights" / "c-v1"),
+                     "model_path_share": str(secured_copy)})
+    write_job(cluster.scratch, "20261102T120000Z-ubelix-d-v1", status="training",
+              cer=None, draw=None, finished=None,
+              extra={"model_path": str(unsecured)})
+    run = canned({"df": "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+                       "rs_gpfs 375809638400 315634860032 60174778368 84% /storage\n"})
+    weights = probe.deadlines(run, cluster)["weights"]
+    by_id = {row["id"]: row for row in weights["unsecured"]}
+    assert set(by_id) == {"20261101T120000Z-ubelix-a-v1", "20261001T120000Z-ubelix-b-v1"}
+    assert by_id["20261001T120000Z-ubelix-b-v1"]["gone"] is True
+    assert "gone" not in by_id["20261101T120000Z-ubelix-a-v1"]
+    assert by_id["20261101T120000Z-ubelix-a-v1"]["data_touched_cest"] == \
+        probe.epoch_to_cest(touched)
+    assert by_id["20261101T120000Z-ubelix-a-v1"]["scratch_purge_cest"] == \
+        probe.epoch_to_cest(touched + probe.SCRATCH_PURGE.total_seconds())
+    assert [row["model_path_share"] for row in weights["secured"]] == [str(secured_copy)]
+    assert "unsecured" in weights["note"]
+
+
 # ── log, report, slurm_job, checkout ────────────────────────────────────────
 def test_log_filters_noise_and_keeps_the_last_raw_lines(cluster):
     (cluster.logs / "line-dataset-17545199.out").write_text(

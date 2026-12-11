@@ -1291,6 +1291,107 @@ def test_a_slurm_job_still_refuses_a_curated_id(store, settings, monkeypatch):
 
 
 
+# ── the Slurm job's copy of the weights to the share (#441) ─────────────────
+def test_slurm_job_stages_a_verified_copy_of_the_weights_on_the_share(
+        store, settings, monkeypatch):
+    """#441: the register stage copies the weights to the share and verifies the
+    copy — file list and sizes — and the record and the note name it."""
+    monkeypatch.setenv("SLURM_JOB_ID", "900001")
+    share = settings.trained_root.parent / "share-tracked"
+    settings.ubelix_share_trained = share
+    job = store.create(request_with(), host="ubelix")
+    job = Pipeline(store, settings, runner=FakeRunner(),
+                   source=FakeSource({"train": 4, "eval": 2})).execute(job.id)
+    assert job.status == "completed", job.error
+    weights = settings.trained_root / "kraken-thun-missiven-v1"
+    copied = share / "kraken-thun-missiven-v1"
+    assert job.model_path_share == str(copied)
+    for name in ("kraken-thun-missiven-v1.mlmodel", "metadata.json"):
+        assert (copied / name).read_bytes() == (weights / name).read_bytes()
+    assert job.error_hint is None
+    assert job.registration.startswith("not registered: this ran as Slurm job 900001")
+    assert "verified the copy" in job.registration
+    assert str(copied) in job.registration
+
+
+def test_slurm_job_replaces_a_stale_share_copy_of_the_same_model_id(
+        store, settings, monkeypatch):
+    """#441: a rerun of the same model id gets a clean copy, not a mixture of old
+    and new — the same rule the engines apply to a stale trained_root/<id>.
+    """
+    monkeypatch.setenv("SLURM_JOB_ID", "900002")
+    share = settings.trained_root.parent / "share-tracked"
+    settings.ubelix_share_trained = share
+    stale = share / "kraken-thun-missiven-v1"
+    stale.mkdir(parents=True)
+    (stale / "old-file-that-no-longer-exists.bin").write_bytes(b"OLD")
+    job = store.create(request_with(), host="ubelix")
+    job = Pipeline(store, settings, runner=FakeRunner(),
+                   source=FakeSource({"train": 4, "eval": 2})).execute(job.id)
+    assert job.status == "completed", job.error
+    assert not (stale / "old-file-that-no-longer-exists.bin").exists()
+    assert (stale / "kraken-thun-missiven-v1.mlmodel").read_bytes() == b"WEIGHTS"
+
+
+def test_slurm_job_fails_the_stage_when_the_share_copy_does_not_match(
+        store, settings, monkeypatch):
+    """#441: a torn copy fails the register stage with the difference named; the
+    scratch weights are untouched, so nothing half-copied gets served."""
+    import shutil
+    real_copyfile = shutil.copyfile
+    share_dir = settings.trained_root.parent / "share-tracked" / "kraken-thun-missiven-v1"
+
+    def torn_copyfile(src, dst, *args, **kwargs):
+        real_copyfile(src, dst, *args, **kwargs)
+        if str(dst).startswith(str(share_dir)) and str(src).endswith(".mlmodel"):
+            Path(dst).write_bytes(b"WEIG")  # a torn copy, the way a share can tear
+
+    monkeypatch.setattr(shutil, "copyfile", torn_copyfile)
+    monkeypatch.setenv("SLURM_JOB_ID", "900003")
+    settings.ubelix_share_trained = settings.trained_root.parent / "share-tracked"
+    job = store.create(request_with(), host="ubelix")
+    job = Pipeline(store, settings, runner=FakeRunner(),
+                   source=FakeSource({"train": 4, "eval": 2})).execute(job.id)
+    assert job.status == "failed"
+    assert "does not match the source" in job.error
+    assert "size differs" in job.error
+    assert job.model_path_share is None
+    weights = settings.trained_root / "kraken-thun-missiven-v1"
+    assert (weights / "kraken-thun-missiven-v1.mlmodel").read_bytes() == b"WEIGHTS"
+
+
+def test_slurm_job_completes_with_a_warning_when_the_share_target_is_unreachable(
+        store, settings, monkeypatch):
+    """#441: an unreachable share does not fail the run — the record says so
+    loudly (error_hint plus the note) and the weights stay on scratch until the
+    30-day purge decides for them."""
+    monkeypatch.setenv("SLURM_JOB_ID", "900004")
+    blocked = settings.trained_root.parent / "blocked"
+    blocked.write_bytes(b"not a directory")
+    settings.ubelix_share_trained = blocked / "trained-ubelix"
+    job = store.create(request_with(), host="ubelix")
+    job = Pipeline(store, settings, runner=FakeRunner(),
+                   source=FakeSource({"train": 4, "eval": 2})).execute(job.id)
+    assert job.status == "completed", job.error
+    assert job.model_path_share is None
+    assert "share copy" in job.error_hint
+    assert job.registration.startswith("not registered: this ran as Slurm job 900004")
+    assert "WARNING (#441)" in job.registration
+    assert "unreachable or not writable" in job.registration
+    weights = settings.trained_root / "kraken-thun-missiven-v1"
+    assert (weights / "kraken-thun-missiven-v1.mlmodel").read_bytes() == b"WEIGHTS"
+
+
+def test_asteraix_view_translates_only_the_share_prefix(tmp_path):
+    """#441: the note spells the share the way the acting machine opens it — and
+    never rewrites a path that is not on the share."""
+    share = Path("/storage/research/wbkolleg_dh_1/Textrecognition_Training/trained-ubelix/m")
+    assert Pipeline._asteraix_view(share) == \
+        "/mnt/wbkolleg_dh_1/Textrecognition_Training/trained-ubelix/m"
+    other = tmp_path / "somewhere" / "else"
+    assert Pipeline._asteraix_view(other) == str(other)
+
+
 # ── two datasets share one index space (#28) ────────────────────────────────
 class TwoRepos:
     """Two repos, both selected whole from their train projects.
