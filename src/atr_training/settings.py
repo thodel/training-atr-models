@@ -188,6 +188,27 @@ class TrainerSettings(BaseSettings):
     #: Absolute, like the gateway's: a relative root is a different registry for
     #: every working directory, which is the problem the share exists to remove.
     registry_root: Path = Path("/mnt/wbkolleg_dh_1/Textrecognition_Training/registry")
+
+    #: Where a Slurm job on UBELIX stages its own weights for asteraix to
+    #: register from (#441): the research share as seen from UBELIX, under
+    #: ``trained-ubelix/``. The register stage copies the job's weights
+    #: directory here, verifies file list and sizes, and the record names the
+    #: copy — so the 30-day scratch purge stops deciding whether a trained
+    #: model still exists. On asteraix and idhefix the same tree is
+    #: ``/mnt/wbkolleg_dh_1/Textrecognition_Training/trained-ubelix``, next to
+    #: ``registry_root``: the copy is where the registration's ``local_path``
+    #: points.
+    #:
+    #: A Slurm job never writes the registry (#17), and this is the same rule
+    #: for the copy: an unreachable or unwritable target does **not** fail the
+    #: run — the weights are still on scratch, and a share that is down must
+    #: not burn a run whose training and test both succeeded. The record
+    #: carries the warning instead (runner_base ``_write_registration``), and
+    #: ``deadlines()`` lists the run as unsecured until the copy exists.
+    #: ``ATR_TRAIN_UBELIX_SHARE_TRAINED`` redirects the whole path (a host
+    #: that mounts the share under another name, a test).
+    ubelix_share_trained: Path = Path(
+        "/storage/research/wbkolleg_dh_1/Textrecognition_Training/trained-ubelix")
     #: The curated registry, read only to resolve a ``base_model`` given as a
     #: registry id rather than a Zenodo DOI (#76). Never written to. Only kraken
     #: ever resolves an id — 12 of 26 kraken jobs as of 16.09.2026 — so vllm and

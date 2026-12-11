@@ -1757,6 +1757,41 @@ def deadlines(run: Runner, paths: Paths) -> Dict[str, Any]:
             purge.append({"id": row["id"], "status": row["status"],
                           "scratch_purge_cest": row["scratch_purge_cest"],
                           "superseded_by": row["superseded_by"]})
+    # Weights of terminal runs that live only on scratch (#441): the job stages
+    # a verified copy to the share and names it in the record, and anything
+    # still without one is named here — separate from what is secured — so the
+    # 30-day purge never again takes a model nobody noticed was gone
+    # (06.12.2026: 20 runs lost to exactly this).
+    weights = {
+        "unsecured": [], "secured": [],
+        "note": ("unsecured: a terminal run whose weights still live only on "
+                 "scratch, with the purge the record's weights directory makes "
+                 "of it; gone: true when the purge has already taken them. "
+                 "secured: the share copy the job verified and named (#441)")}
+    for job_dir, record in iter_jobs(paths, stores=["scratch"]):
+        if record.get("status") not in ("completed", "failed"):
+            continue
+        model_path = record.get("model_path")
+        if not model_path:
+            continue
+        row = {
+            "id": record.get("id") or job_dir.name,
+            "model_id": (record.get("request") or {}).get("model_id"),
+            "status": record.get("status"),
+            "host": record.get("host"),
+            "model_path": model_path,
+        }
+        share_copy = record.get("model_path_share")
+        if share_copy:
+            weights["secured"].append(dict(row, model_path_share=share_copy))
+            continue
+        mtime = _dir_mtime(Path(model_path))
+        if mtime is None:
+            row["gone"] = True
+        else:
+            row["data_touched_cest"] = epoch_to_cest(mtime)
+            row["scratch_purge_cest"] = epoch_to_cest(mtime + SCRATCH_PURGE.total_seconds())
+        weights["unsecured"].append(row)
     disk = None
     disk_why = None
     try:
@@ -1767,7 +1802,7 @@ def deadlines(run: Runner, paths: Paths) -> Dict[str, Any]:
         # Not measured is not "fine": the answer carries the reason (#165).
         disk_why = "df could not be read: %s" % (exc or exc.__class__.__name__)
     return {"now_cest": _label(now), "artefacts": artefacts, "scratch_purge": purge,
-            "home": disk, "home_why": disk_why,
+            "weights": weights, "home": disk, "home_why": disk_why,
             "note": "at_risk: an unpinned artefact within 2 days of expiry whose claimant "
                     "is still preparing/training/queued and not superseded"}
 

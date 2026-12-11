@@ -86,6 +86,13 @@ from atr_training.vgsl_geometry import (
     check_line_geometry,
 )
 
+#: The research share, as the two machines spell it (#441): a Slurm job runs on
+#: UBELIX, where it is mounted under ``/storage/research``; the registration
+#: happens on asteraix, where the same tree is under ``/mnt``. A note that
+#: names the share copy names the spelling the machine that acts on it can open.
+UBELIX_SHARE_PREFIX = "/storage/research/"
+ASTERAI_SHARE_PREFIX = "/mnt/"
+
 __all__ = [
     "Cancelled",
     "StageFailed",
@@ -1637,6 +1644,97 @@ class BasePipeline(ABC):
             corpora=corpora, granularity=granularity,
             cer=None if metrics is None else metrics.cer)
 
+    @classmethod
+    def _asteraix_view(cls, path: Path) -> str:
+        """A path on the research share as asteraix spells it (#441).
+
+        ``/storage/research/wbkolleg_dh_1/…`` (UBELIX) is ``/mnt/wbkolleg_dh_1/…``
+        (asteraix, idhefix). Anything else — a redirected target, a test — comes
+        back unchanged, so a note never spells a path the machine that reads it
+        cannot open.
+        """
+        text = str(path)
+        return ASTERAI_SHARE_PREFIX + text[len(UBELIX_SHARE_PREFIX):] \
+            if text.startswith(UBELIX_SHARE_PREFIX) else text
+
+    @staticmethod
+    def _tree_fingerprint(root: Path) -> dict[str, int]:
+        """Every regular file under root as ``{relative path: size in bytes}``.
+
+        The comparison a share copy verifies with (#441): a copy is what the
+        source's file list and sizes say it is — nothing more checked, nothing
+        less.
+        """
+        return {str(path.relative_to(root)): path.stat().st_size
+                for path in sorted(root.rglob("*")) if path.is_file()}
+
+    def _stage_weights_on_share(self, job: TrainJob, weights_dir: Path) -> Path | None:
+        """Copy a Slurm job's weights to the research share and verify the copy (#441).
+
+        The copy goes to ``<ubelix_share_trained>/<model_id>/``, file by file
+        with ``copyfile`` — the CIFS rule the registry copy lives by, since a
+        ``copy2`` replicates mode and mtime and EPERMs on files that are not
+        ours. A stale copy of the same model id is removed first, exactly as the
+        engines remove a stale ``trained_root/<id>``: a mixed directory is worse
+        than none. The file list and sizes of both sides are compared
+        afterwards, and a mismatch fails the stage: the scratch weights are
+        untouched, and the error names what differs.
+
+        Returns the copy as seen from this host — or None when the target is
+        unreachable or unwritable. That does **not** fail the job: the weights
+        are still on scratch until the 30-day purge, and a run whose training
+        and test both succeeded is not failed for a share that will come back
+        (the rule #17 set for the registry). The caller writes the warning the
+        record carries in that case.
+        """
+        target = self.settings.ubelix_share_trained / job.request.model_id
+        try:
+            if target.exists():
+                shutil.rmtree(target)
+            target.mkdir(parents=True)
+        except OSError as exc:
+            logger.warning(
+                "register: the share target {} is unreachable or not writable "
+                "({}); the weights stay on scratch and the record carries the "
+                "warning (#441)", target, exc)
+            return None
+        try:
+            for source in sorted(weights_dir.rglob("*")):
+                if not source.is_file():
+                    continue
+                destination = target / source.relative_to(weights_dir)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, destination)
+        except OSError as exc:
+            logger.warning(
+                "register: the share copy of {} to {} failed ({}); the weights "
+                "stay on scratch and the record carries the warning (#441)",
+                weights_dir, target, exc)
+            return None
+        source_tree = self._tree_fingerprint(weights_dir)
+        target_tree = self._tree_fingerprint(target)
+        missing = sorted(set(source_tree) - set(target_tree))
+        extra = sorted(set(target_tree) - set(source_tree))
+        resized = sorted(key for key in set(source_tree) & set(target_tree)
+                         if source_tree[key] != target_tree[key])
+        if missing or extra or resized:
+            details = []
+            if missing:
+                details.append("missing: " + ", ".join(missing[:5])
+                               + (" …" if len(missing) > 5 else ""))
+            if extra:
+                details.append("extra: " + ", ".join(extra[:5])
+                               + (" …" if len(extra) > 5 else ""))
+            if resized:
+                details.append("size differs: " + ", ".join(resized[:5])
+                               + (" …" if len(resized) > 5 else ""))
+            raise StageFailed(
+                f"the share copy of the weights to {target} does not match the "
+                f"source {weights_dir}: " + "; ".join(details) + " — the scratch "
+                "weights are untouched, and neither copy should be registered "
+                "until the mismatch is understood (#441)")
+        return target
+
     def _write_registration(self, job: TrainJob, spec: dict[str, Any],
                             weights_dir: Path, metrics: "Metrics | None" = None) -> Path | None:
         """Write ``trained/<id>.yaml``; a failure fails the job, and says so usefully.
@@ -1666,17 +1764,48 @@ class BasePipeline(ABC):
         job.model_path = spec.get("local_path") or str(weights_dir)
         slurm_job = self._slurm_job_id
         if slurm_job:
+            # The record names the weights on scratch either way (#441): it is
+            # what deadlines() tracks against the 30-day purge.
+            job.model_path = str(weights_dir)
             # A Slurm job never writes the registry (#17). Its weights sit on
             # UBELIX scratch, a path idhefix cannot open, and the registry's
             # /mnt path does not exist there — so trying would fail a run whose
             # training and test both succeeded. asteraix registers after the job
-            # ends; until that exists, the record says how to do it by hand.
-            job.registration = (
-                f"not registered: this ran as Slurm job {slurm_job}, and a Slurm job "
-                "never writes the registry (#17). The weights and metadata.json are at "
-                f"{weights_dir}. To serve them: copy that directory to the share, then "
-                "register it there with local_path naming the copy:\n"
-                + manual_registration(root, spec))
+            # ends. The copy to the share is the job's own since #441: the note
+            # points at the copy under the /mnt spelling asteraix opens, and
+            # when it did not happen, at the scratch path — with a warning.
+            share_copy = self._stage_weights_on_share(job, weights_dir)
+            if share_copy is not None:
+                job.model_path_share = str(share_copy)
+                copy_spec = dict(spec)
+                copy_spec["local_path"] = self._asteraix_view(share_copy)
+                job.registration = (
+                    f"not registered: this ran as Slurm job {slurm_job}, and a Slurm job "
+                    "never writes the registry (#17). The weights and metadata.json are at "
+                    f"{weights_dir}; this job copied them to {share_copy} and verified "
+                    "the copy — file list and sizes, #441. To serve them: register that "
+                    "copy on asteraix, where it is " + self._asteraix_view(share_copy)
+                    + ":\n" + manual_registration(root, copy_spec))
+            else:
+                job.registration = (
+                    f"not registered: this ran as Slurm job {slurm_job}, and a Slurm job "
+                    "never writes the registry (#17). WARNING (#441): the automatic "
+                    "copy of the weights to the share did not happen — the configured "
+                    "target "
+                    f"{self.settings.ubelix_share_trained / job.request.model_id} was "
+                    "unreachable or not writable — so the weights survive only until "
+                    "the 30-day scratch purge, and deadlines() lists this run as "
+                    "unsecured until a copy exists. The weights and metadata.json are "
+                    f"at {weights_dir}. To serve them: copy that directory to the share "
+                    "by hand, then register it there with local_path naming the copy:\n"
+                    + manual_registration(root, spec))
+                job.error_hint = (
+                    "the share copy of the weights did not happen: the target was "
+                    "unreachable or not writable; the weights survive only until "
+                    "the 30-day scratch purge — see the registration note (#441)")
+                logger.warning(
+                    "register: the share copy of {} did not happen either (#441) "
+                    "— the record carries the warning", weights_dir)
             logger.warning("register: skipped the registry — Slurm job {} (#17)", slurm_job)
             return None
         where = (f"Its weights are already at {weights_dir} (with metadata.json) — nothing "

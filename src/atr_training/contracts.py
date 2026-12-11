@@ -1305,8 +1305,25 @@ class TrainJob(BaseModel):
     #: on a failed job; a job that fails silently is the bug we are avoiding).
     error: str | None = None
     log_tail: list[str] = Field(default_factory=list)
+    #: A warning on a **completed** job (#441): the run succeeded, but
+    #: something it names — the share copy of the weights — did not happen, and
+    #: the record must say so loudly rather than read as plain. The Slurm
+    #: analogue of #14, whose lesson was that a job whose model nobody can
+    #: serve must not read ``completed`` in silence: here the share is down,
+    #: the weights still exist on scratch until the 30-day purge, and a failed
+    #: status would burn the run — so it is a warning on a completed job, in
+    #: ``registration`` in words and here as the machine-readable flag.
+    error_hint: str | None = None
     #: Populated by the register stage.
     model_path: str | None = None
+    #: Where the register stage staged this run's weights on the research share
+    #: and verified the copy (#441), as seen from the host that ran it:
+    #: ``<ubelix_share_trained>/<model_id>`` on UBELIX. The registration note
+    #: names the same directory under the ``/mnt`` spelling asteraix reads it
+    #: from. None when the copy was not made — every record written before
+    #: #441, or a run whose share was unreachable, which then says so in
+    #: ``registration`` and ``error_hint``.
+    model_path_share: str | None = None
     #: The promotion gate (#36): True once a real transcription came back through
     #: the gateway for this model. False with a reason is a normal outcome, not a
     #: failure — the model is trained and registered, it is simply not advertised.
