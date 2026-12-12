@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,7 @@ from atr_training.share_backup import (
     BackupError,
     as_seen_on_service_hosts,
     back_up,
+    back_up_record,
     difference,
     inventory,
 )
@@ -192,6 +194,93 @@ def test_the_share_copy_survives_the_record(tmp_path):
     pipeline._write_registration(job, _spec(w, job.request.model_id), w)
     store.save(job)
     assert store.load(job.id).share_copy == str(share / "ladder-med-qwen35-9b-v3")
+
+
+# ── the record: which pages the run trained on (serving-atr-inference#182) ───
+
+BUILDER = "20261026T204200Z-builder"
+ADOPTER = "20261027T051642Z-adopter"
+
+
+def _run(jobs: Path, job_id: str, *lists: str, artefact: str | None = None) -> Path:
+    job_dir = jobs / job_id
+    (job_dir / "data").mkdir(parents=True)
+    (job_dir / "job.json").write_text(json.dumps({"id": job_id, "progress": {"artefact": artefact}}))
+    for name in lists:
+        (job_dir / "data" / name).write_text(f"{name} of {job_id}\n")
+    return job_dir
+
+
+def _files(root: Path) -> list[str]:
+    return sorted(inventory(root))
+
+
+def test_the_record_holds_the_lists_and_not_the_compiled_corpus(tmp_path):
+    run = _run(tmp_path / "jobs", BUILDER, "pages_train.lst", "pages_val.lst",
+               "pages_reserved.lst", "train.jsonl", "lines_train.jsonl")
+    copy = back_up_record(run, tmp_path / "share")
+    assert copy == tmp_path / "share" / "_jobs" / BUILDER
+    assert _files(copy) == ["data/pages_reserved.lst", "data/pages_train.lst",
+                            "data/pages_val.lst", "job.json"]
+    assert (copy / "data" / "pages_train.lst").read_text() == f"pages_train.lst of {BUILDER}\n"
+
+
+def test_a_chunked_run_and_a_line_run_bring_what_they_have(tmp_path):
+    chunked = _run(tmp_path / "jobs", BUILDER, "pages_train_0.lst", "pages_train_1.lst",
+                   "train_plan.json")
+    assert "data/train_plan.json" in _files(back_up_record(chunked, tmp_path / "share"))
+    lines = _run(tmp_path / "jobs", ADOPTER, "lines_train.jsonl")
+    assert "data/lines_train.jsonl" in _files(back_up_record(lines, tmp_path / "share"))
+
+
+def test_an_adopted_corpus_brings_the_builders_record(tmp_path):
+    """olmocr2-…-px4m-native-v1 trained on the corpus of blb-page-v1: its own
+    directory never held a list, and only the builder's says what it saw."""
+    _run(tmp_path / "jobs", BUILDER, "pages_train.lst",
+         artefact="a13c1a924f9a built by this job, stored in 2 min")
+    run = _run(tmp_path / "jobs", ADOPTER, artefact=f"a13c1a924f9a reused, built by {BUILDER}")
+    back_up_record(run, tmp_path / "share")
+    assert _files(tmp_path / "share" / "_jobs") == [
+        f"{BUILDER}/data/pages_train.lst", f"{BUILDER}/job.json", f"{ADOPTER}/job.json"]
+
+
+def test_the_copied_record_answers_the_boundary_check(tmp_path):
+    """The reason for the layout: the check reads the copy as a job store."""
+    from atr_training.heldout_boundary import Verdict, check_run, load_today
+    held = load_today()
+    document = sorted(held.documents)[0]
+    run = _run(tmp_path / "jobs", BUILDER)
+    (run / "data" / "pages_train.lst").write_text(
+        f"data/pages/000001_{document}_0001_1.xml\n")
+    there = check_run(back_up_record(run, tmp_path / "share"), store="share", held=held)
+    here = check_run(run, store="scratch", held=held)
+    assert there.verdict is here.verdict is not Verdict.GONE
+    assert there.manifest == "pages_train.lst" and there.entries == here.entries == 1
+
+
+def test_a_slurm_job_leaves_its_record_on_the_share(tmp_path):
+    share = tmp_path / "share-ubelix" / "trained-ubelix"
+    pipeline, store, _ = _pipeline(tmp_path, share)
+    job = _job(store)
+    (store.paths(job.id).root / "data").mkdir(exist_ok=True)
+    (store.paths(job.id).root / "data" / "pages_train.lst").write_text("a.xml\n")
+    w = _weights(tmp_path, "ladder-med-qwen35-9b-v3")
+    pipeline._write_registration(job, _spec(w, job.request.model_id), w)
+    assert _files(share / "_jobs" / job.id) == ["data/pages_train.lst", "job.json"]
+    assert "PAGE LISTS" not in job.registration
+
+
+def test_a_record_that_cannot_be_copied_costs_neither_the_run_nor_the_weights(tmp_path):
+    share = tmp_path / "share-ubelix" / "trained-ubelix"
+    share.mkdir(parents=True)
+    (share / "_jobs").write_text("a file where the records should be")
+    pipeline, store, _ = _pipeline(tmp_path, share)
+    job = _job(store)
+    w = _weights(tmp_path, "ladder-med-qwen35-9b-v3")
+    pipeline._write_registration(job, _spec(w, job.request.model_id), w)
+    assert job.share_copy == str(share / "ladder-med-qwen35-9b-v3")
+    assert "THE PAGE LISTS ARE ON SCRATCH ONLY" in job.registration
+    assert "checked file by file" in job.registration
 
 
 # ── the sbatch files ────────────────────────────────────────────────────────

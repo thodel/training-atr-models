@@ -50,7 +50,12 @@ from atr_training.contracts import (
     utcnow,
 )
 from atr_training.convergence import check_convergence, guaranteed_epochs, plan_steps
-from atr_training.share_backup import BackupError, as_seen_on_service_hosts, back_up
+from atr_training.share_backup import (
+    BackupError,
+    as_seen_on_service_hosts,
+    back_up,
+    back_up_record,
+)
 from atr_training.gpu import Peak, PeakSampler, read_ledger
 from atr_training.heldout import load_heldout
 from atr_training.hf_source import (data_files_for, granularity_files,
@@ -1669,6 +1674,7 @@ class BasePipeline(ABC):
                 served = (self.settings.registry_root.parent / "training_folder" / "trained"
                           / str(spec["id"]))
                 logger.info("register: weights backed up to {} (checked file by file)", copy)
+                head += self._backed_up_record(job, backup_root)
                 return (head + f"The weights and metadata.json were copied to {copy} and "
                         f"checked file by file (#441); on asteraix that is {seen}. To serve "
                         f"them, on asteraix:\ncp -r {seen} {served.parent}/\n"
@@ -1679,6 +1685,20 @@ class BasePipeline(ABC):
                 "deletes them after 30 days without a change (#440). Copy that directory to "
                 "the share now, then register it there with local_path naming the copy:\n"
                 + manual_registration(self.settings.registry_root, spec))
+
+    def _backed_up_record(self, job: TrainJob, backup_root: Path) -> str:
+        """Put the run's page lists on the share too; the note's sentence if that failed.
+
+        Never fails the run and never hides the weights' copy: a missing list
+        costs the proof that a measurement was held out, not the model.
+        """
+        try:
+            back_up_record(self.store.paths(job.id).root, backup_root)
+        except (BackupError, OSError) as exc:
+            logger.error("register: the page lists are NOT on the share: {}", exc)
+            return (f"THE PAGE LISTS ARE ON SCRATCH ONLY ({exc}): without them nobody can check "
+                    "that a held-out set is held out from this model. ")
+        return ""
 
     def _write_registration(self, job: TrainJob, spec: dict[str, Any],
                             weights_dir: Path, metrics: "Metrics | None" = None) -> Path | None:
