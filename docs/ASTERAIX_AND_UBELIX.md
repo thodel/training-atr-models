@@ -150,7 +150,8 @@ One CIFS/GPFS filesystem, `wbkolleg_dh_1`, 12 T. Paths below are relative to
 | `training_folder/jobs/` | the asteraix service and its runners | the asteraix service; any trainer | the shared job store. 53 job directories, 1.8 TB, no purge (09.10.2026). UBELIX jobs are **not** here |
 | `training_folder/trained/MODEL_ID/` | the asteraix register stage | idhefix's engines, via `local_path` | the only place the gateway serves weights from |
 | `registry/models.yaml`, `registry/trained/*.yaml` | the gateway (curated), the asteraix register stage and gate (trained) | the gateway; asteraix for the curated-id check | one writer per file; a Slurm job never writes here |
-| `trained-ubelix/` | a person, copying from UBELIX scratch | a person, registering by hand on asteraix | 3.8 GB on 09.10.2026 |
+| `trained-ubelix/MODEL_ID/` | the register stage of a Slurm job (#441); before it, a person | a person, registering by hand on asteraix; `measure_model.sh --via-share` in the serving repo | the weights |
+| `trained-ubelix/_jobs/JOB_ID/` | the same stage (serving-atr-inference#182) | `heldout_boundary.py --job`, the serving repo's `heldout_check.py` | `job.json` and the page lists, a few MB a run, laid out as a job store |
 | `eval_sets/german-medieval-v1/` | asteraix (`ketos compile`) | both | the durable copy of the held-out sets; kept outside the jobs tree on purpose ([EVAL_SETS.md](EVAL_SETS.md)) |
 | `hub/` | an old `HF_HOME` | nobody today | empty since 07.11.2026: its one dataset, `image-text_medieval-scripts_xiv-xv-xvi` (992 GB, the only local copy), was moved into `hf_hub/hub/` ([RESEARCH_STORAGE.md](RESEARCH_STORAGE.md) §11) |
 
@@ -333,6 +334,11 @@ of the register stage is valid. The Slurm job never writes `registry/`.
    `trained/` is made from asteraix, so that the write happens on the
    filesystem the registration will name. Use `cp -r`, not `cp -a`: the share
    refuses to take timestamps ("preserving times … Operation not permitted").
+
+   The same stage copies `job.json` and the page lists to
+   `trained-ubelix/_jobs/<job-id>/`, and for an adopted corpus those of the run
+   that built it. Only they can say whether a held-out set was held out from this
+   model, and scratch deletes them too.
 
    A note that begins **THE WEIGHTS ARE ON SCRATCH ONLY** means the copy
    failed or was not configured, and says why. Then copy by hand on UBELIX,

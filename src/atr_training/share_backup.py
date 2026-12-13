@@ -13,11 +13,21 @@ before it says so. The copy is written beside the target and renamed into
 place only once it is checked: a half copy never carries the model's name.
 A target that already exists — a retrain under the same id — is renamed
 aside, never deleted.
+
+Beside the weights goes the run's record: ``job.json`` and the page lists, to
+``<backup root>/_jobs/<job id>/`` (serving-atr-inference#182). Without the train
+list nobody can say whether a model kept off a held-out set, and the lists were
+on scratch only: by 12.12.2026 they were gone for two of the eight models in
+``trained-ubelix/`` that had built their own corpus. ``_jobs`` has the layout
+of a job store, so ``heldout_boundary.py --job`` and the serving repo's
+``heldout_check.py`` read it as one.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -27,6 +37,16 @@ from pathlib import Path
 #: there by the second.
 UBELIX_SHARE_PREFIX = Path("/storage/research")
 SERVICE_SHARE_PREFIX = Path("/mnt")
+
+#: The job store of the backed-up runs, beside their weights.
+RECORDS_DIRNAME = "_jobs"
+#: What says which pages a run trained on: the page lists, whole or per chunk,
+#: and a chunked run's plan. Not the compiled ``train.jsonl`` (up to 70 MB, made
+#: from them).
+RECORD_LISTS = ("pages_*.lst", "train_plan.json")
+#: A run that trains on lines has this list instead of pages.
+LINES_LIST = "lines_train.jsonl"
+_ADOPTED = re.compile(r"^[0-9a-f]{12} reused, built by (?P<builder>\S+)$")
 
 
 class BackupError(RuntimeError):
@@ -100,4 +120,49 @@ def back_up(weights_dir: Path, backup_root: Path, model_id: str,
     except BaseException:
         shutil.rmtree(partial, ignore_errors=True)
         raise
+    return target
+
+
+def _copy_record(job_dir: Path, records: Path) -> Path:
+    """``job.json`` and the lists of one run into ``records/<job id>``, checked."""
+    data = job_dir / "data"
+    lists = sorted({p for pattern in RECORD_LISTS for p in data.glob(pattern)})
+    if not any(p.name.startswith("pages_train") for p in lists) and (data / LINES_LIST).is_file():
+        lists.append(data / LINES_LIST)
+    target = records / job_dir.name
+    for source in (job_dir / "job.json", *lists):
+        copy = target / source.relative_to(job_dir)
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        partial = copy.with_name(f".{copy.name}.partial-{os.getpid()}")
+        try:
+            shutil.copyfile(source, partial)
+            if partial.stat().st_size != source.stat().st_size:
+                raise BackupError(f"the copy of {source} in {partial} is "
+                                  f"{partial.stat().st_size} bytes, not {source.stat().st_size}")
+            os.replace(partial, copy)
+        finally:
+            partial.unlink(missing_ok=True)
+    return target
+
+
+def back_up_record(job_dir: Path, backup_root: Path) -> Path:
+    """Copy a run's ``job.json`` and page lists to ``backup_root/_jobs/<job id>``.
+
+    A run that adopted its corpus has no lists of its own; what it trained on is
+    in the record of the run that built it, so that one is copied too when it is
+    in the same store. Which pages a run trained on does not change, so a file
+    already there is replaced: ``job.json`` is copied before the run ends, and a
+    later copy knows more.
+
+    Raises :class:`OSError` or :class:`BackupError`.
+    """
+    records = backup_root / RECORDS_DIRNAME
+    target = _copy_record(job_dir, records)
+    try:
+        progress = json.loads((job_dir / "job.json").read_text(encoding="utf-8")).get("progress")
+    except ValueError as exc:
+        raise BackupError(f"{job_dir / 'job.json'} is unreadable: {exc}") from exc
+    adopted = _ADOPTED.match(str((progress or {}).get("artefact") or ""))
+    if adopted and (job_dir.parent / adopted["builder"] / "job.json").is_file():
+        _copy_record(job_dir.parent / adopted["builder"], records)
     return target
