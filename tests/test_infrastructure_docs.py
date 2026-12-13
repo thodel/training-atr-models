@@ -33,7 +33,7 @@ ENV_EXAMPLE = REPO / ".env.example"
 UNITS = sorted((REPO / "deploy" / "systemd").glob("*.service"))
 MAKE_VENVS = REPO / "scripts" / "make_venvs.sh"
 RUNNER_BASE = REPO / "src" / "atr_training" / "runner_base.py"
-KRAKEN_RUNNER = REPO / "engines" / "kraken_train_svc" / "runner.py"
+GATE = REPO / "src" / "atr_training" / "gateway_gate.py"
 TRAINER_APP = REPO / "engines" / "kraken_train_svc" / "app.py"
 
 #: The leading document, in the serving repo, at its final path on main.
@@ -325,8 +325,8 @@ def loudness() -> dict[str, str]:
     unguarded = TrainerSettings(require_auth=False, api_key="", allowed_clients="")
     loud = set(re.findall(r"ATR_TRAIN_[A-Z0-9_]+",
                           " ".join(unguarded.remote_access_problems())))
-    call = re.search(r"http_recognizer\(([^)]*)\)", read(KRAKEN_RUNNER))
-    assert call, "the kraken runner no longer calls http_recognizer"
+    call = re.search(r"http_recognizer\(([^)]*)\)", read(GATE))
+    assert call, "the promotion gate (kraken, trocr) no longer calls http_recognizer"
     quiet = {"ATR_TRAIN_" + field.upper()
              for field in re.findall(r"self\.settings\.(\w+)", call.group(1))}
     assert quiet, "the gate's call names no setting"
@@ -514,7 +514,7 @@ def test_promoting_by_hand_enables_exactly_one_registration(tmp_path, monkeypatc
     """The documented command, run as written against a registration the
     trainer wrote, leaves that registration enabled and otherwise unchanged.
 
-    A trocr model, a vllm model and a kraken model whose gate failed all end
+    A vllm model, and a trocr or kraken model whose gate failed, all end
     registered but disabled, and before this section no document said how one
     reaches /models.
     """

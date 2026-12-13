@@ -486,7 +486,7 @@ def _gate_answers(monkeypatch, text: str = "Item ontfaen van Janne",
     """Stand in for the gateway: ``unknown_first`` answers of "404 unknown
     model" (None = forever), then ``text``. Also records the gate's sleeps in
     ``asked.slept`` instead of sleeping."""
-    import kraken_train_svc.runner as kraken_runner
+    import atr_training.gateway_gate as gateway_gate
     from atr_training.promote import NotYetVisible
 
     class Asked(list):
@@ -503,7 +503,7 @@ def _gate_answers(monkeypatch, text: str = "Item ontfaen van Janne",
             return text
         return recognize
 
-    monkeypatch.setattr(kraken_runner, "http_recognizer", recognizer)
+    monkeypatch.setattr(gateway_gate, "http_recognizer", recognizer)
     monkeypatch.setattr(Pipeline, "_gate_sleep", staticmethod(asked.slept.append))
     return asked
 
@@ -568,7 +568,7 @@ def test_a_gate_over_unreadable_weights_writes_no_digest_and_still_promotes(
     """Absent means "not measured". The gate has shown the gateway serves the
     file; an unmeasurable digest is not a reason to hide a model that works,
     and an empty digest would validate as a hash of nothing on neither side."""
-    import kraken_train_svc.runner as kraken_runner
+    import atr_training.gateway_gate as gateway_gate
     from atr_training.weights_digest import WeightsUnreadable
 
     _gate_answers(monkeypatch)
@@ -576,7 +576,7 @@ def test_a_gate_over_unreadable_weights_writes_no_digest_and_still_promotes(
     def nothing_here(path, **kw):
         raise WeightsUnreadable(f"{path} holds no weights")
 
-    monkeypatch.setattr(kraken_runner, "digest_weights", nothing_here)
+    monkeypatch.setattr(gateway_gate, "digest_weights", nothing_here)
     settings = settings.model_copy(update={"gateway_api_key": "k"})
     job = run_pipeline(store, settings, FakeSource({"train": 4, "eval": 2}), FakeRunner())
 
@@ -594,7 +594,7 @@ def test_a_gate_that_cannot_rewrite_the_file_does_not_claim_a_promotion(
     """The model served, but the gateway advertises what the file says. A
     record saying `promoted` over a file saying `enabled: false` would be the
     #30/#31 confusion again, from the other side. The run itself still counts."""
-    import kraken_train_svc.runner as kraken_runner
+    import atr_training.gateway_gate as gateway_gate
     from atr_training.registration import RegistrationError
 
     _gate_answers(monkeypatch)
@@ -602,7 +602,7 @@ def test_a_gate_that_cannot_rewrite_the_file_does_not_claim_a_promotion(
     def share_gone(root, model_id, enabled=True, **kw):
         raise RegistrationError(registration_path(root, model_id), "Host is down")
 
-    monkeypatch.setattr(kraken_runner, "set_enabled", share_gone)
+    monkeypatch.setattr(gateway_gate, "set_enabled", share_gone)
     settings = settings.model_copy(update={"gateway_api_key": "k"})
     job = run_pipeline(store, settings, FakeSource({"train": 4, "eval": 2}), FakeRunner())
 
@@ -614,16 +614,16 @@ def test_a_gate_that_cannot_rewrite_the_file_does_not_claim_a_promotion(
 
 def test_a_gate_whose_registration_vanished_does_not_claim_a_promotion(
         store, settings, monkeypatch):
-    import kraken_train_svc.runner as kraken_runner
+    import atr_training.gateway_gate as gateway_gate
 
     _gate_answers(monkeypatch)
-    real = kraken_runner.set_enabled
+    real = gateway_gate.set_enabled
 
     def withdrawn_first(root, model_id, enabled=True, **kw):
         registration_path(root, model_id).unlink()
         return real(root, model_id, enabled, **kw)
 
-    monkeypatch.setattr(kraken_runner, "set_enabled", withdrawn_first)
+    monkeypatch.setattr(gateway_gate, "set_enabled", withdrawn_first)
     settings = settings.model_copy(update={"gateway_api_key": "k"})
     job = run_pipeline(store, settings, FakeSource({"train": 4, "eval": 2}), FakeRunner())
 
@@ -1198,7 +1198,7 @@ def _count_enable_writes(monkeypatch) -> list[tuple]:
     disable-then-enable leaves the same bytes behind."""
     import atr_training.registration as registration
     import atr_training.runner_base as runner_base
-    import kraken_train_svc.runner as kraken_runner
+    import atr_training.gateway_gate as gateway_gate
     writes: list[tuple] = []
 
     def recording(root, model_id, enabled=True, **kw):
@@ -1206,7 +1206,7 @@ def _count_enable_writes(monkeypatch) -> list[tuple]:
         return registration.set_enabled(root, model_id, enabled, **kw)
 
     monkeypatch.setattr(runner_base, "set_enabled", recording)
-    monkeypatch.setattr(kraken_runner, "set_enabled", recording)
+    monkeypatch.setattr(gateway_gate, "set_enabled", recording)
     return writes
 
 

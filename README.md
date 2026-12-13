@@ -33,6 +33,7 @@ flowchart TB
   venvs -- "checkpoints · TMPDIR · corpus cache" --> local
   venvs -- "weights · trained/ID.yaml" --> share
   k -- "promotion gate /ocr" --> gw
+  t -- "promotion gate /ocr" --> gw
   hf -- "datasets and base models<br/>downloaded in prepare into hf_hub" --> share
   venvs -- "uploads: trained models, page datasets<br/>private · by hand or auto-publish" --> hf
 ```

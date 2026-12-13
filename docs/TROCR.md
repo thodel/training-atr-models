@@ -101,7 +101,4 @@ resamples, seed 42):
 
 ## Open
 
-* **T5:** serving. `trocr_svc` in serving-atr-inference refuses trained models
-  so far, and the promotion gate does not run for trocr
-  ([INFRASTRUCTURE.md](INFRASTRUCTURE.md)).
 * No peak memory has been measured for a trocr run.
