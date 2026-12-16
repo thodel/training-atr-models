@@ -9,6 +9,7 @@ tests/test_issue30_engine_failures.py.)
 
 import os
 from pathlib import Path
+from typing import Iterable
 
 import pytest
 
@@ -36,6 +37,10 @@ PAGE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </PcGts>
 """
 EMPTY_XML = PAGE_XML.replace("Item ontfaen van Janne", "").replace("van der Straten", "")
+MACHINE_XML = PAGE_XML.replace("  <Page ", """  <Metadata>
+    <Creator>prov=READ-COOP:name=TrHtr:version=1.0:model_id=51170:lm=none:date=30_10_2023_21:37</Creator>
+    <LastChange>2023-10-30T21:37:41.000+01:00</LastChange></Metadata>
+  <Page """)
 
 REPORT = """=== report best_0.9550.mlmodel ===
 
@@ -54,8 +59,10 @@ REPORT = """=== report best_0.9550.mlmodel ===
 class FakeSource:
     """Yields dataset rows shaped like the real ``Image(decode=False)`` column."""
 
-    def __init__(self, per_role: dict[str, int], empty_every: int | None = None) -> None:
+    def __init__(self, per_role: dict[str, int], empty_every: int | None = None,
+                 machine: Iterable[int] = ()) -> None:
         self.per_role = per_role
+        self.machine = set(machine)          # train rows nobody corrected
         self.empty_every = empty_every
         self.calls: list[tuple[str, list[str]]] = []
 
@@ -66,7 +73,9 @@ class FakeSource:
             empty = self.empty_every is not None and i % self.empty_every == 0
             yield {
                 "image": {"bytes": b"\xff\xd8" + f"{role}{i}".encode(), "path": f"{i}.jpg"},
-                "xml_content": EMPTY_XML if empty else PAGE_XML,
+                "xml_content": EMPTY_XML if empty else
+                               MACHINE_XML if role == "train" and i in self.machine
+                               else PAGE_XML,
                 "filename": f"{role}_{i}.jpg",
                 "project_name": THUN_TRAIN if role == "train" else THUN_TEST,
             }
@@ -215,6 +224,23 @@ def test_untranscribed_pages_are_skipped(store, settings):
     job = run_pipeline(store, settings, source, FakeRunner())
     assert job.progress.pages_written == 4  # 3 train + 1 eval kept
     assert len(list(store.paths(job.id).pages.glob("*.xml"))) == 4
+
+
+def test_recogniser_output_is_left_out_and_recorded(store, settings):
+    source = FakeSource({"train": 6, "eval": 2}, machine={0, 3})
+    job = run_pipeline(store, settings, source, FakeRunner())
+    assert job.progress.pages_written == 6               # 4 train + 2 eval
+    assert job.progress.dataset_counts[0].machine_pages == 2
+
+
+def test_a_spec_can_ask_for_it_for_the_training_side(store, settings):
+    source = FakeSource({"train": 6, "eval": 2}, machine={0, 3})
+    request = request_with(dataset=DatasetSpec(
+        hf_repo=REPO, train_projects=[THUN_TRAIN], eval_projects=[THUN_TEST],
+        allow_machine_text=True))
+    job = run_pipeline(store, settings, source, FakeRunner(), request)
+    assert job.progress.pages_written == 8
+    assert job.progress.dataset_counts[0].machine_pages == 2
 
 
 def test_max_pages_caps_materialization(store, settings):
@@ -995,6 +1021,18 @@ class TestChunkedCompile:
         arrows = (store.paths(job.id).data / "train_bin.lst").read_text().split()
         assert len(arrows) == 3                          # 6 pages / chunk 2
         assert all(a.endswith(".arrow") for a in arrows)
+
+    def test_a_chunk_of_nothing_but_recogniser_output_is_passed_over(self, store, settings):
+        """A collection can be raw for thousands of pages on end. Such a chunk
+        yields no arrow and does not fail the run."""
+        settings = self.chunking_settings(settings, chunk_pages=2)
+        source = FakeSource({"train": 6, "eval": 2}, machine=range(2, 4))
+        job = store.create(request_with(force=True))
+        job = Pipeline(store, settings, runner=FakeRunner(), source=source).execute(job.id)
+
+        assert job.status == "completed", job.error
+        assert len((store.paths(job.id).data / "train_bin.lst").read_text().split()) == 2
+        assert job.progress.pages_written == 4
 
     def test_the_pages_are_gone_afterwards(self, store, settings):
         settings = self.chunking_settings(settings, chunk_pages=2)
