@@ -252,7 +252,10 @@ EVICT_MIN_IDLE_HOURS = 72.0
 #: documents reserved for evaluation: the reservation is applied in ``_prepare``,
 #: and a cache hit skips ``prepare`` altogether (#98). An artefact built without
 #: it is a different corpus, and nothing in the specs says so.
-KEY_VERSION = 3
+#: 4 — pages of uncorrected recogniser output are left out of ``materialize``.
+#: An artefact compiled before still holds them: 4,125 of the 12,301 pages of the
+#: German evaluation pool.
+KEY_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -279,6 +282,7 @@ def _describe(spec) -> dict[str, Any]:
         "seed": getattr(spec, "seed", None),
         "max_pages": getattr(spec, "max_pages", None),
         "all_projects": bool(getattr(spec, "all_projects", False)),
+        "allow_machine_text": bool(getattr(spec, "allow_machine_text", False)),
         # Sorted: the selection is a set. Two configs listing the same projects in
         # a different order describe the same corpus and must share one artefact.
         "train_projects": sorted(getattr(spec, "train_projects", None) or []),

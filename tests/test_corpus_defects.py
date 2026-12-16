@@ -28,11 +28,12 @@ from atr_training.corpus_defects import (
 )
 
 ISSUE_35 = "word-segmentation-truncation"
+MACHINE_TEXT = "uncorrected-recogniser-output"
 
 
 # ── the shipped registry ────────────────────────────────────────────────────
 def test_the_shipped_registry_loads():
-    assert [d.id for d in load_defects()] == [ISSUE_35]
+    assert [d.id for d in load_defects()] == [ISSUE_35, MACHINE_TEXT]
 
 
 def test_every_status_is_one_the_code_knows():
@@ -74,7 +75,14 @@ def test_nothing_is_waiting_for_a_retrain_any_more():
     Which is the point of this function rather than an embarrassment to it: the
     rule lived in prose, prose went stale, and nobody could see it. Now it is one
     edit and this assertion."""
-    assert outstanding() == {}
+    assert ISSUE_35 not in outstanding()
+
+
+def test_the_models_trained_on_recogniser_output_are_still_open():
+    """None of them has been retrained without those pages (16.12.2026). The two
+    published ones are named, because their cards have to say it."""
+    pending = outstanding()[MACHINE_TEXT]
+    assert {"kraken-medieval-german-v2", "qwen3vl-medieval-german-v3"} <= set(pending)
 
 
 def test_every_affected_model_reached_a_terminal_state():
@@ -106,7 +114,12 @@ def test_an_all_terminal_registry_is_empty_not_absent(tmp_path: Path):
 
 # ── reading a model's own record ────────────────────────────────────────────
 def test_an_unaffected_model_carries_nothing():
-    assert defects_for("qwen3vl-medieval-german-v3") == []
+    assert defects_for("kraken-bern-hertwig-v1") == []
+
+
+def test_a_successor_can_carry_the_next_defect():
+    """v3 replaced v1 for the truncation and still learned from raw pages."""
+    assert [d.id for d, _ in defects_for("qwen3vl-medieval-german-v3")] == [MACHINE_TEXT]
 
 
 def test_a_pending_model_says_no_retrain_exists():

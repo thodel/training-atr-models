@@ -35,6 +35,26 @@ many hands instead of a few manuscripts deeply; pages of a held-out document
 beyond the cap are **dropped, never returned to train** (86 for test, 1,773 for
 val), because recycling them would put the same hand on both sides.
 
+### Uncorrected recogniser output in it (found 16.12.2026)
+
+250 of the 769 **validation** pages and 1 of the 695 **test** pages hold the raw
+output of a Transkribus model that nobody corrected, and so do 2,655 of the 8,978
+pages of `shard_00`. `materialize` leaves such pages out now
+(`pagexml.recognition`, defect `uncorrected-recogniser-output`).
+
+- Numbers on the test split stand.
+- A checkpoint chosen on the validation split was chosen partly by agreement with
+  that model. Use the cleaned list for new runs.
+- The original lists stay as they are: published numbers were measured on them.
+  Rebuilding the pool from the hub no longer yields these pages, so a rebuilt set
+  differs from v1 and must not carry its name.
+
+Cleaned lists and records of what was dropped, written by
+`scripts/check_gt_provenance.py`:
+`/mnt/wbkolleg_dh_1/Textrecognition_Training/eval_sets/gt-provenance-20261216/`
+(`german-medieval-v1`: 6,323 / 519 / 694 pages for shard_00 / val / test, and the
+three lists of `trocr-german-kurrent-xvi-xix-full-v1`).
+
 ### Where it lives
 
 | | |

@@ -418,6 +418,7 @@ class Pipeline(BasePipeline):
             written = materialize(
                 iter(batch), chunk_dir, role="train",
                 max_pages=remaining, start_index=pages_total,
+                allow_machine_text=plan.allow_machine_text, allow_empty=True,
                 min_free_disk_gb=self.settings.min_free_disk_gb,
             )
             if not written.pages_written:
