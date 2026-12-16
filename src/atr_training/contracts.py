@@ -251,6 +251,23 @@ class DatasetSpec(BaseModel):
     #: granularity and ``train_projects`` only: the dedicated eval side and
     #: chunking are not filtered, so a request combining them is refused.
     pages: list[str] = Field(default_factory=list)
+    #: Keep pages whose text is a recogniser's uncorrected output. They are left
+    #: out by default (:func:`pagexml.recognition`): 3,595 of the 3,940 pages of
+    #: the Rats- und Richtebücher turned out to be raw Transkribus output. Set it
+    #: only for a run that wants pseudo-labels. It needs ``eval_projects``, whose
+    #: pages are checked regardless: a seeded split would put machine text into
+    #: the validation side, and a CER against it measures agreement with a model.
+    allow_machine_text: bool = False
+
+    @model_validator(mode="after")
+    def _check_machine_text_guard(self):
+        if self.allow_machine_text and self.granularity != "page":
+            raise ValueError("allow_machine_text needs granularity='page': a line row "
+                             "carries no PageXML, so nothing is checked or left out.")
+        if self.allow_machine_text and not self.eval_projects:
+            raise ValueError("allow_machine_text needs eval_projects: a split of the "
+                             "training pages would validate against recogniser output.")
+        return self
 
     @model_validator(mode="after")
     def _check_pages_guard(self):
@@ -331,6 +348,9 @@ class DatasetCounts(BaseModel):
     #: reported. ``None`` for the same reason; ``0.0`` would read as "no line
     #: was wider than nothing".
     max_aspect: float | None = None
+    #: Pages of uncorrected recogniser output found, left out unless the spec
+    #: says ``allow_machine_text``. ``None``: this prepare did not look.
+    machine_pages: int | None = None
 
 
 class KrakenTrainParams(BaseModel):

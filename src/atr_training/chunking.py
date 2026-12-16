@@ -98,6 +98,7 @@ class ChunkPlan:
     revision: str | None = None
     max_pages: int | None = None
     chunk_pages: int = 5_000
+    allow_machine_text: bool = False
 
     @property
     def expected_chunks(self) -> int | None:
@@ -122,6 +123,7 @@ def read_plan(path: str | Path) -> ChunkPlan:
         revision=raw.get("revision"),
         max_pages=raw.get("max_pages"),
         chunk_pages=int(raw.get("chunk_pages") or 5_000),
+        allow_machine_text=bool(raw.get("allow_machine_text", False)),
     )
 
 

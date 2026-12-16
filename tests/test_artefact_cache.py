@@ -68,6 +68,12 @@ def test_every_selection_field_changes_the_key(field, value):
     assert key_for(spec(), "kraken").digest != key_for(spec(**{field: value}), "kraken").digest
 
 
+def test_machine_text_changes_the_key():
+    split = dict(eval_projects=["c"])
+    assert (key_for(spec(**split), "kraken").digest
+            != key_for(spec(**split, allow_machine_text=True), "kraken").digest)
+
+
 def test_engine_changes_the_key():
     # Two backends turn the same pages into different things — a ketos arrow and
     # a JSONL sample set are not interchangeable.

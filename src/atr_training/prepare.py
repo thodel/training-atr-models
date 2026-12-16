@@ -20,6 +20,7 @@ import json
 import re
 import time
 
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Protocol
@@ -34,7 +35,12 @@ from atr_training.hf_source import (
     row_to_page,
 )
 from atr_training.manifests import split_pages
-from atr_training.pagexml import drop_wide_lines, page_stats, rewrite_image_filename
+from atr_training.pagexml import (
+    drop_wide_lines,
+    page_stats,
+    recognition,
+    rewrite_image_filename,
+)
 
 from atr_training.preflight import PreflightError, free_disk_gb
 
@@ -252,6 +258,15 @@ class PreparedSet:
     #: third OOM (#90).
     wide_lines: int = 0
     max_aspect: float = 0.0
+    #: Pages whose text is a recogniser's and was never saved again
+    #: (:func:`pagexml.recognition`), per model. Left out unless the caller asked
+    #: for them; the ones left out are part of ``pages_skipped`` as well, because
+    #: they consumed an index.
+    machine: Counter = field(default_factory=Counter)
+
+    @property
+    def machine_pages(self) -> int:
+        return self.machine.total()
 
     @property
     def summary(self) -> str:
@@ -260,6 +275,9 @@ class PreparedSet:
             share = 100.0 * self.wide_lines / self.lines
             tail = (f", {self.wide_lines} over-wide lines ({share:.2f} %), "
                     f"worst aspect {self.max_aspect:.0f}:1")
+        if self.machine:
+            tail += (f", {self.machine_pages} pages of uncorrected recogniser output ("
+                     + ", ".join(f"{m}: {n}" for m, n in self.machine.most_common()) + ")")
         return (
             f"{self.role}: {self.pages_written} pages, {self.lines} transcribed lines, "
             f"{self.chars} chars, {len(self.charset)} distinct characters, "
@@ -307,8 +325,18 @@ def materialize(
     min_free_disk_gb: float = 50.0,
     disk_check_every: int = 25,
     free_gb: Callable[[str | Path], float] = free_disk_gb,
+    allow_machine_text: bool = False,
+    allow_empty: bool = False,
 ) -> PreparedSet:
     """Write pages to ``dest`` and return what was written.
+
+    Pages that hold a recogniser's uncorrected output are left out, because
+    training on them teaches another model's errors and a CER against them
+    measures agreement with it. ``allow_machine_text`` keeps them, for a run that
+    wants pseudo-labels and says so; they are counted either way.
+
+    ``allow_empty`` returns a set without pages instead of refusing: one chunk of
+    a longer stream may hold nothing usable while the next one does.
 
     Pages without a single transcribed line are skipped: ``ketos compile
     --skip-empty-lines`` would drop their lines anyway, so keeping them only
@@ -343,6 +371,14 @@ def materialize(
             out.pages_skipped += 1
             continue
 
+        # After the test for a transcription: an empty page is no machine text.
+        run = recognition(page.xml)
+        if run is not None and run.untouched:
+            out.machine[run.model] += 1
+            if not allow_machine_text:
+                out.pages_skipped += 1
+                continue
+
         if out.pages_written % disk_check_every == 0:
             free = free_gb(dest)
             if free < min_free_disk_gb:
@@ -365,10 +401,12 @@ def materialize(
         out.charset |= written.charset
         out.bytes_written += len(page.image)
 
-    if not out.pages_written:
+    if not out.pages_written and not allow_empty:
         raise PreflightError(
             f"role {role}: no usable page in the selection — every row was empty or the "
             "projects contain no transcriptions"
+            + (f"; {out.machine_pages} page(s) hold uncorrected recogniser output "
+               "(allow_machine_text keeps them)" if out.machine else "")
         )
     logger.info(out.summary)
     return out

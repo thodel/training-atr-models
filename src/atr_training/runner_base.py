@@ -921,6 +921,7 @@ class BasePipeline(ABC):
             "data_files": files["train"],
             "revision": spec.revision,
             "max_pages": spec.max_pages,
+            "allow_machine_text": spec.allow_machine_text,
             "chunk_pages": self._chunk_pages(spec),
         }, indent=2), encoding="utf-8")
 
@@ -942,6 +943,7 @@ class BasePipeline(ABC):
                 self.source.stream(spec.hf_repo, files["train"], spec.revision),
                 keep_projects_for(spec)), keep_pages_for(spec)),
             paths.pages, role="train", max_pages=spec.max_pages,
+            allow_machine_text=spec.allow_machine_text,
             min_free_disk_gb=self.settings.min_free_disk_gb,
         )
         job.progress.pages_written = train_set.pages_written
@@ -955,6 +957,7 @@ class BasePipeline(ABC):
                 chars=train_set.chars,
                 wide_lines=train_set.wide_lines,
                 max_aspect=train_set.max_aspect,
+                machine_pages=train_set.machine_pages,
             )
         ]
         # Held separately from lines_written, which goes on to include the eval
@@ -975,6 +978,7 @@ class BasePipeline(ABC):
             job.progress.lines_written += eval_set.lines
             job.progress.dataset_counts[0].pages_written += eval_set.pages_written
             job.progress.dataset_counts[0].pages_skipped += eval_set.pages_skipped
+            job.progress.dataset_counts[0].machine_pages += eval_set.machine_pages
             job.progress.dataset_counts[0].lines += eval_set.lines
             job.progress.dataset_counts[0].chars += eval_set.chars
         else:
@@ -1249,6 +1253,7 @@ class BasePipeline(ABC):
                     self.source.stream(spec.hf_repo, files["train"], spec.revision),
                     keep_projects_for(spec)), keep_pages_for(spec)),
                 paths.pages, role="train", max_pages=spec.max_pages,
+                allow_machine_text=spec.allow_machine_text,
                 start_index=total_consumed,
                 min_free_disk_gb=self.settings.min_free_disk_gb,
             )
@@ -1262,6 +1267,7 @@ class BasePipeline(ABC):
                 chars=train_set.chars,
                 wide_lines=train_set.wide_lines,
                 max_aspect=train_set.max_aspect,
+                machine_pages=train_set.machine_pages,
             )
 
             consumed_this_dataset = train_set.pages_written + train_set.pages_skipped
@@ -1281,6 +1287,7 @@ class BasePipeline(ABC):
                 all_val_xml.extend(str(p) for p in eval_set.xml_paths)
                 dc.pages_written += eval_set.pages_written
                 dc.pages_skipped += eval_set.pages_skipped
+                dc.machine_pages += eval_set.machine_pages
                 dc.lines += eval_set.lines
                 dc.chars += eval_set.chars
                 total_written += train_set.pages_written + eval_set.pages_written

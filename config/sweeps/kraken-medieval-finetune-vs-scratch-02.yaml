@@ -74,7 +74,11 @@ data:
   # 27.10.2026: changed from c8f420ec3cc0… because german-kurrent-xvi-xix-v1
   # joined the held-out registry (#301). The key fingerprints every reserved
   # document, and the corpus loses whichever of its 130 documents it holds.
-  digest: sha256:d7a116349b94698756fe376d11cedfc5be88364171a850e54fe143f620b14736
+  # 16.12.2026: changed from d7a116349b94… because materialize leaves out pages of
+  # uncorrected recogniser output (KEY_VERSION 4); 3,595 of the 3,940 pages of the
+  # Rats- und Richtebücher are. Results and noise floors recorded under d7a116…
+  # belong to the old corpus and are not comparable with a run under this one.
+  digest: sha256:d32fa65629b782631cda086b869277c537cdf4caf4a33f3997cfd20959f3ed4f
   datasets:
   - hf_repo: dh-unibe/image-text_rats-und-richtebuecher_xv-xvi
     revision: 011e82080411a51bcb9e032e9329c919682e5f6c
@@ -784,35 +788,6 @@ baseline:
   chars: 882255
   errors: 188022
 
-noise_floor:
-  value: 0.0007877541073725847
-  measured_on: sha256:d7a116349b94698756fe376d11cedfc5be88364171a850e54fe143f620b14736
-  seeds:
-  - 42
-  - 43
-  - 44
-  - 45
-  commit: 3610ec1c7211e2b54a0835ddd434eec20baeaeac
-  steps: 4638
-  n: 4
-  measured_at: '2026-11-06T14:05:58+00:00'
-  spec: '[1,120,0,1 Cr{C_0}3,13,32 Do{Do_1}0.1,2 Mp{Mp_2}2,2 Cr{C_3}3,13,32 Do{Do_4}0.1,2
-    Mp{Mp_5}2,2 Cr{C_6}3,9,64 Do{Do_7}0.1,2 Mp{Mp_8}2,2 Cr{C_9}3,9,64 Do{Do_10}0.1,2
-    S{S_11}1(1x0)1,3 Lbx{L_12}200 Do{Do_13}0.1,2 Lbx{L_14}200 Do{Do_15}0.1,2 Lbx{L_16}200
-    Do{Do_17} O{O_18}1c252]'
-  input_height: 120
-  base_model: /home/tobias/atr-cache/bases/catmus-medieval-1.6.0.mlmodel
-  augment: false
-  line_tail:
-    lines: 197768
-    median: 11.65
-    p99: 54.21153846153846
-    max: 60.0
-    over_ceiling: 0
-    ceiling: 60.0
-    state: applied
-    sampled: null
-
 notes: |
   METRIC. Run this with --metric cer, like sweep 1 and for the same reason: both
   cells send the identical `datasets`, so they hit one artefact-cache entry and
@@ -822,7 +797,14 @@ notes: |
 
   The winner gets measured on german-medieval-v1 afterwards, the way 0.2131 was.
 
-  NOISE FLOOR: FINE-TUNE CELL ONLY (#115). `noise_floor` was measured on this
+  NO NOISE FLOOR SINCE 16.12.2026. The digest moved from d7a116… to d32fa6…
+  because pages of uncorrected recogniser output are left out of the corpus. The
+  floor below was measured on the old one and may not rank a run on this one;
+  load_manifest refuses it. Anyone repeating this sweep measures it again. The
+  cell's config_id moved with the digest, from 04da08b11c69 to fefb606762f6: the
+  models named …-04da08b11c69 were trained on the old corpus.
+
+  FLOOR ON d7a116…: FINE-TUNE CELL ONLY (#115). It was measured on that
   digest on 05./06.11.2026 on asteraix (~/atr-cache/noise-d7a116/noise_floor.json,
   commit 3610ec1): the corpus this sweep compiles (job
   20261105T210357Z-k3-noise-corpus-d7a116, 197,768 lines, ceiling 60:1 applied),

@@ -65,7 +65,11 @@ data:
   # 27.10.2026: changed from c8f420ec3cc0… because german-kurrent-xvi-xix-v1
   # joined the held-out registry (#301). The key fingerprints every reserved
   # document, and the corpus loses whichever of its 130 documents it holds.
-  digest: sha256:d7a116349b94698756fe376d11cedfc5be88364171a850e54fe143f620b14736
+  # 16.12.2026: changed from d7a116349b94… because materialize leaves out pages of
+  # uncorrected recogniser output (KEY_VERSION 4); 3,595 of the 3,940 pages of the
+  # Rats- und Richtebücher are. Results and noise floors recorded under d7a116…
+  # belong to the old corpus and are not comparable with a run under this one.
+  digest: sha256:d32fa65629b782631cda086b869277c537cdf4caf4a33f3997cfd20959f3ed4f
   datasets:
     - hf_repo: dh-unibe/image-text_rats-und-richtebuecher_xv-xvi
       revision: 011e82080411a51bcb9e032e9329c919682e5f6c
