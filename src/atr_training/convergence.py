@@ -94,6 +94,14 @@ FLOOR_FINETUNE = 500
 #: Per-engine overrides for the fine-tune floor. ``vllm`` is a QLoRA adapter over a
 #: pretrained VLM: the one real run converged usefully in 38 steps, so a floor in
 #: the hundreds would refuse work that demonstrably functions.
+#:
+#: ``trocr`` has no override, on purpose (#37). Its loss curves cannot give one:
+#: with the cosine schedule and 10 % warm-up the loss settles at a share of the
+#: run, not at a number of steps (90 % of the drop after 33 %, 34 % and 27 % of
+#: 19,878, 19,878 and 59,194 steps in the three runs of 26./27.10.). Every TrOCR
+#: run shorter than that (119 and 1,002 steps, CER 0.96 and 0.77) trained before
+#: the loss fix of 26.10. (#306), so they say nothing about length. Until a short
+#: run after the fix is measured, trocr keeps the generic fine-tune floor.
 FLOOR_BY_ENGINE: dict[str, int] = {"vllm": 25}
 #: How many checkpoints past the floor must all show a collapsed length ratio
 #: before a run from scratch is stopped (#131). The length ratio — hypothesis
