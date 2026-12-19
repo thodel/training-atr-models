@@ -1,4 +1,4 @@
-# Copy of serving-atr-inference config/models.yaml at 96b8cde (main, 2026-12-12),
+# Copy of serving-atr-inference config/models.yaml at 029e48f (main, 2026-12-18),
 # written by scripts/refresh_gateway_fixtures.py — do not edit by hand; re-run it.
 # tests/test_gateway_drift.py compares the ids and engines with the gateway's main.
 # ATR model registry — single source of truth for /models.
@@ -27,7 +27,9 @@
 #
 #   reads every launch from the gateway's journal. `--report` shows what each
 #   launch needs and what vram_mb buys; `--check` (also a test) fails when
-#   vram_mb x 1.6 no longer covers a measured need.
+#   vram_mb x 1.6 no longer covers a measured need. A measurement also refuses a
+#   launch the card has too little room for (#294), as long as its `vllm_venv` is
+#   the venv that serves the model.
 #
 # idhefix placement (see docs/idhefix-environment.md): GPU 0 is SHARED with a
 # live RAG service (~10 GB), GPU 1 is free. Default everything to GPU 1; the
@@ -139,6 +141,7 @@ models:
       max_model_len: 16384
       gpu_memory_utilization: 0.38
       card_mib: 45517
+      vllm_venv: vllm
       launches: 7
       note: "vLLM from .venvs/vllm; overhead over the last 7 launches in it varies by 4 MiB"
       host: srv
@@ -191,6 +194,7 @@ models:
       max_model_len: 8192
       gpu_memory_utilization: 0.41
       card_mib: 45517
+      vllm_venv: vllm
       launches: 4
       note: "vLLM from .venvs/vllm; overhead over the last 4 launches in it varies by 52 MiB"
       host: srv
@@ -253,7 +257,8 @@ models:
       max_model_len: 8192
       gpu_memory_utilization: 0.41
       card_mib: 45517
-      launches: 72
+      vllm_venv: vllm-next
+      launches: 74
       note: "vLLM from .venvs/vllm-next; overhead over the last 10 launches in it varies by 0 MiB"
       host: srv
       measured_at: "2026-12-12"
@@ -321,6 +326,7 @@ models:
       max_model_len: 8192
       gpu_memory_utilization: 0.52
       card_mib: 45517
+      vllm_venv: vllm-next
       launches: 1
       note: "vLLM from .venvs/vllm-next; overhead over the last 1 launches in it varies by 0 MiB"
       host: srv
@@ -404,12 +410,68 @@ models:
       max_model_len: 8192
       gpu_memory_utilization: 0.41
       card_mib: 45517
+      vllm_venv: vllm-next
       launches: 77
       note: "vLLM from .venvs/vllm-next; overhead over the last 10 launches in it varies by 0 MiB"
       host: srv
       measured_at: "2026-12-12"
       gpu: 1
       source: journal
+    residency: lazy
+    gpu_affinity: 1
+    training_datasets:
+      - https://huggingface.co/datasets/dh-unibe/image-text_zh-regierungsratsprotokolle
+      - https://huggingface.co/datasets/dh-unibe/image-text_kurrent-xix
+      - https://huggingface.co/datasets/dh-unibe/image-text_rats-und-richtebuecher_xv-xvi
+      - https://huggingface.co/datasets/dh-unibe/image-text_koenigsfelden-charters-post-1500
+      - https://huggingface.co/datasets/dh-unibe/image-text_bullinger-autoren
+      - https://huggingface.co/datasets/dh-unibe/image-text_aaeb-xiv-xvii
+      - https://huggingface.co/datasets/dh-unibe/image-text_historisches-grundbuch-basel_xix-xx_train
+      - https://huggingface.co/datasets/dh-unibe/image-text_german-20th-century
+      - https://huggingface.co/datasets/dh-unibe/image-text_parlamentsdienste-protokolle
+      - https://huggingface.co/datasets/dh-unibe/image-text_nr-sr-vereinigte-bundesversammlung-xix
+      - https://huggingface.co/datasets/dh-unibe/image-text_koenigsfelden-charters-part-2
+      - https://huggingface.co/datasets/dh-unibe/image-text_koenigsfelden-adhr-colmar
+      - https://huggingface.co/datasets/dh-unibe/image-text_aaeb-xiv-xvii-part-2
+      - https://huggingface.co/datasets/dh-unibe/image-text_sg-missiven
+      - https://huggingface.co/datasets/dh-unibe/image-text_reichsanzeiger-gt
+      - https://huggingface.co/datasets/dh-unibe/image-text_gt-fraktur
+      - https://huggingface.co/datasets/dh-unibe/image-text_fibeln
+      - https://huggingface.co/datasets/dh-unibe/image-text_dtgt
+      - https://huggingface.co/datasets/dh-unibe/image-text_dach-gt
+      - https://huggingface.co/datasets/dh-unibe/image-text_weisthuemer
+
+  # The line arm of training-atr-models#59: the twenty corpora of
+  # qwen3.5-4b-german-kurrent-xvi-xix-page-v1, trained at `granularity: line` on
+  # the corpus that reserves the 130 documents of german-kurrent-xvi-xix-v1
+  # (training-atr-models#319). So unlike its v1 — trained before that
+  # reservation and never registered — it can be scored held-out there, and it
+  # is the Qwen row of the early-modern set in agentic_historian#903.
+  # Spec: training-atr-models ubelix/specs/qwen3.5-4b-german-kurrent-xvi-xix-line-v2.json.
+  #
+  # `level: line` because that is what it was trained on and measured at; kraken
+  # segments, the model reads one line per call. `max_pixels` is the line budget
+  # it trained at, written out although it is the default at this level.
+  # vram_mb is page-v1's estimate (#130), same base and same LoRA, not measured.
+  - id: qwen3.5-4b-german-kurrent-xvi-xix-line-v2
+    engine: vllm
+    description: >-
+      Single lines of German Kurrent and chancery hands, 16th to 19th century,
+      trained and measured on line crops. Give it one segmented line, not a
+      page: the page reader for the same hands is
+      qwen3.5-4b-german-kurrent-xvi-xix-page-v1.
+    vllm_venv: vllm-next
+    max_num_seqs: 64     # hybrid model: at vLLM's 256 it does not start (see ModelSpec)
+    hf_repo: dh-unibe/qwen3.5-4b-german-kurrent-xvi-xix-line-v2
+    base_model: Qwen/Qwen3.5-4B
+    task: htr
+    level: line          # trained at granularity: line, and measured there
+    max_pixels: 262144   # the line budget it trained at
+    prompt: Transcribe the handwritten text in this image exactly as written.
+    languages: [de]
+    scripts: [Kurrent]
+    centuries: [16, 17, 18, 19]
+    vram_mb: 12000       # page-v1's estimate (#130)
     residency: lazy
     gpu_affinity: 1
     training_datasets:
@@ -530,11 +592,13 @@ models:
       weights_mib: 8797
       overhead_mib: 4806
       kv_cache_mib: 5059
+      kv_needed_mib: 1152
       max_model_len: 8192
       gpu_memory_utilization: 0.41
       card_mib: 45517
+      vllm_venv: vllm
       launches: 7
-      note: "vLLM from .venvs/vllm; overhead over the last 7 launches in it varies by 59 MiB"
+      note: "vLLM from .venvs/vllm; overhead over the last 7 launches in it varies by 59 MiB; KV need scaled from 2304 MiB stated at 16384 tokens"
       host: srv
       measured_at: "2026-12-12"
       gpu: 1
@@ -547,7 +611,13 @@ models:
       - https://huggingface.co/datasets/dh-unibe/image-text_koenigsfelden-charters-post-1500
       - https://huggingface.co/datasets/dh-unibe/image-text_aaeb-xiv-xvii
 
-  # ── Party HTR — its own always-on service (second opinion only when asked, #265) ──
+  # ── Party HTR — its own service, started on demand (#298) ──
+  # residency: lazy — the gateway starts atr-party with the first call and stops
+  # it after engine_unload_idle_s (300 s) idle. vram_mb is what the unit holds
+  # once loaded: 14568 MiB measured on card 1, 12.12.2026 (the old 2000 was a
+  # guess, and the vLLM headroom was planned against it). Measured quality,
+  # training-atr-models#432: blla pages 19.3 % CER (Kurrent val) and 37.3 %
+  # (Mittelalter test); agentic_historian#945 calls it only when kraken is empty.
   - id: party
     engine: party
     zenodo_id: "10.5281/zenodo.20642057"
@@ -557,8 +627,8 @@ models:
     languages: [mul]
     scripts: [Medieval]
     centuries: [13, 14, 15, 16]
-    vram_mb: 2000
-    residency: pinned
+    vram_mb: 15000
+    residency: lazy
     gpu_affinity: 1
 
   # ── TrOCR (line-level, vision-encoder-decoder seq2seq) ────────────────────
@@ -995,6 +1065,18 @@ models:
       - https://huggingface.co/datasets/dh-unibe/image-text_bullinger-autoren
       - https://huggingface.co/datasets/dh-unibe/image-text_koenigsfelden-charters-post-1500
       - https://huggingface.co/datasets/dh-unibe/image-text_aaeb-xiv-xvii
+    # Off unless a request says decoder=lm (#309). The text is this model's own
+    # training transcriptions without the pages that overlap with its validation
+    # or test part; order, alpha, beta and beam were set on validation pages
+    # (agentic_historian#962). They hold for this recogniser only.
+    decoder_lm:
+      sources:
+        - path: /mnt/wbkolleg_dh_1/Textrecognition_Training/decoder_lm/kraken-medieval-finetune-vs-scratch-02-r1-04da08b11c69/text.lm
+          sha256: e9801587969c8cbb90d24bf2eb25ba4704f1cf85f08f660e88a08818577c080c
+          order: 8
+      alpha: 0.4
+      beta: 1.5
+      beam: 64
 
   - id: ladder-med-qwen35-9b-v2
     engine: vllm
@@ -1496,6 +1578,7 @@ models:
       max_model_len: 8192
       gpu_memory_utilization: 0.62
       card_mib: 45517
+      vllm_venv: vllm-apertus
       launches: 12
       note: "vLLM from .venvs/vllm-apertus; overhead over the last 10 launches in it varies by 840 MiB"
       host: srv
@@ -1543,6 +1626,7 @@ models:
       max_model_len: 8192
       gpu_memory_utilization: 0.62
       card_mib: 45517
+      vllm_venv: vllm-apertus
       launches: 1
       note: "vLLM from .venvs/vllm-apertus; overhead over the last 1 launches in it varies by 0 MiB"
       host: srv
