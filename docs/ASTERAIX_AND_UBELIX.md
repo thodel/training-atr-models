@@ -150,7 +150,8 @@ One CIFS/GPFS filesystem, `wbkolleg_dh_1`, 12 T. Paths below are relative to
 | `training_folder/jobs/` | the asteraix service and its runners | the asteraix service; any trainer | the shared job store. 53 job directories, 1.8 TB, no purge (09.10.2026). UBELIX jobs are **not** here |
 | `training_folder/trained/MODEL_ID/` | the asteraix register stage | idhefix's engines, via `local_path` | the only place the gateway serves weights from |
 | `registry/models.yaml`, `registry/trained/*.yaml` | the gateway (curated), the asteraix register stage and gate (trained) | the gateway; asteraix for the curated-id check | one writer per file; a Slurm job never writes here |
-| `trained-ubelix/` | a person, copying from UBELIX scratch | a person, registering by hand on asteraix | 3.8 GB on 09.10.2026 |
+| `trained-ubelix/MODEL_ID/` | the register stage of a Slurm job (#441); before it, a person | a person, registering by hand on asteraix; `measure_model.sh --via-share` in the serving repo | the weights |
+| `trained-ubelix/_jobs/JOB_ID/` | the same stage (serving-atr-inference#182) | `heldout_boundary.py --job`, the serving repo's `heldout_check.py` | `job.json` and the page lists, a few MB a run, laid out as a job store |
 | `eval_sets/german-medieval-v1/` | asteraix (`ketos compile`) | both | the durable copy of the held-out sets; kept outside the jobs tree on purpose ([EVAL_SETS.md](EVAL_SETS.md)) |
 | `hub/` | an old `HF_HOME` | nobody today | empty since 07.11.2026: its one dataset, `image-text_medieval-scripts_xiv-xv-xvi` (992 GB, the only local copy), was moved into `hf_hub/hub/` ([RESEARCH_STORAGE.md](RESEARCH_STORAGE.md) §11) |
 
@@ -299,7 +300,12 @@ have taken since September. Each step names the place it happens.
 7. **Register the winner, from asteraix.** The next section.
 8. **Before the 30 days are up,** `deadlines()` says which scratch directories
    are about to be purged. Weights that are going to be served belong on the
-   share or on the Hub by then.
+   share or on the Hub by then. Its `weights` list names every model under
+   `runs/trained/` with its purge date and `backed_up` — true only when
+   `trained-ubelix/` holds every file at its size — and `weights_emptied` the
+   models scratch has already taken. On 06.12.2026 the purge took the weights
+   of at least 20 finished runs that nobody had copied (#440); since #441 a job
+   copies its own.
 
 ## A model's way from UBELIX to /models
 
@@ -316,12 +322,32 @@ of the register stage is valid. The Slurm job never writes `registry/`.
        /scratch/network/users/$USER/runs/jobs/<job-id>/job.json
    ```
 
-2. **On UBELIX:** copy the weights directory to the share, under
-   `trained-ubelix/<model_id>/`. For the gateway it must end up under
-   `training_folder/trained/<model_id>/`, because idhefix's engines open the
-   `local_path` the registration names, under `/mnt/…`. `trained-ubelix/` is
-   the staging area; move or copy into `trained/` from asteraix, so that the
-   write happens on the filesystem the registration will name.
+2. **The job has already copied the weights to the share** (#441): its
+   register stage writes them to `trained-ubelix/<model_id>/`
+   (`ATR_TRAIN_SHARE_BACKUP_ROOT`, set by every sbatch file that registers),
+   checks the copy file by file and names it in the record's `share_copy`. The
+   `registration` note then gives the `cp -r` from there into
+   `training_folder/trained/` and the registration with that path. For the
+   gateway the weights must end up under `training_folder/trained/<model_id>/`,
+   because idhefix's engines open the `local_path` the registration names,
+   under `/mnt/…`; `trained-ubelix/` is the staging area, and the copy into
+   `trained/` is made from asteraix, so that the write happens on the
+   filesystem the registration will name. Use `cp -r`, not `cp -a`: the share
+   refuses to take timestamps ("preserving times … Operation not permitted").
+
+   The same stage copies `job.json` and the page lists to
+   `trained-ubelix/_jobs/<job-id>/`, and for an adopted corpus those of the run
+   that built it. Only they can say whether a held-out set was held out from this
+   model, and scratch deletes them too.
+
+   A note that begins **THE WEIGHTS ARE ON SCRATCH ONLY** means the copy
+   failed or was not configured, and says why. Then copy by hand on UBELIX,
+   before scratch deletes them:
+
+   ```bash
+   rsync -rlt --no-perms /scratch/network/users/$USER/runs/trained/<model_id> \
+       /storage/research/wbkolleg_dh_1/Textrecognition_Training/trained-ubelix/
+   ```
 3. **A VLM adapter has to be merged first.** vLLM 0.11 on idhefix cannot
    serve an adapter that touches the vision tower, so `scripts/merge_loras.py`
    in the serving repo turns adapter plus base into full weights. A kraken

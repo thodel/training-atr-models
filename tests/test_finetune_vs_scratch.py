@@ -84,7 +84,9 @@ def test_it_loads_as_the_fine_tune_cell_alone(sweep):
     (#417), so the driver resumes it rather than starting it over."""
     (cell,) = sweep.configs()
     assert cell.base_model == BASE
-    assert cell.config_id == "04da08b11c69"
+    # 04da08b11c69 on the corpus before 16.12.2026: the id contains the digest, so
+    # the models named after it are not results of this corpus.
+    assert cell.config_id == "fefb606762f6"
 
 
 def test_the_only_axis_is_what_it_starts_from(sweep):
@@ -180,20 +182,14 @@ def test_an_unpinned_sweep_corpus_would_expire_inside_the_ladder(sweep):
     assert UNPINNED_MAX_AGE_DAYS == 7
 
 
-def test_the_noise_floor_is_the_fine_tune_cells(sweep):
-    """Measured on this digest for the fine-tune cell, and the file says it
-    covers nothing else (#115)."""
-    assert sweep.noise_floor is not None and sweep.noise_floor < 0.002
-    floor = sweep.noise_floor_provenance
-    assert floor["input_height"] == 120
-    assert floor["augment"] is False
-    assert floor["base_model"].endswith("catmus-medieval-1.6.0.mlmodel")
-    text = SCRATCH_VS_TUNE.read_text(encoding="utf-8")
-    notes = yaml.safe_load(text)["notes"]
+def test_no_floor_of_an_older_corpus_ranks_this_sweep(sweep):
+    """The floor of 06.11.2026 was measured on d7a116…, which still held pages of
+    uncorrected recogniser output. The notes keep it, and the one before it,
+    visible without letting the leaderboard rank by either (#115)."""
+    assert sweep.noise_floor is None
+    notes = yaml.safe_load(SCRATCH_VS_TUNE.read_text(encoding="utf-8"))["notes"]
     assert "FINE-TUNE CELL ONLY" in notes
-    # The floor of 10.10.2026 belongs to the previous digest; the notes keep it
-    # visible without letting the leaderboard rank by it.
-    assert "c8f420ec" in notes
+    assert "d7a116" in notes and "c8f420ec" in notes
 
 
 def test_resize_is_union_because_a_base_codec_will_not_cover_four_corpora(sweep):
@@ -212,7 +208,7 @@ def test_both_cells_write_coreml(sweep):
 
 def test_both_cells_step_at_256_in_micro_batches_of_32(sweep):
     """The fine-tune cell trains at the base's height 120, where 256 x 1 ran out
-    of memory; 32 x 8 is what the floor on this digest ran at, and both cells
+    of memory; 32 x 8 is what the floor on d7a116… ran at, and both cells
     take it so that the base stays the only difference."""
     for config in sweep.configs():
         assert config.params["batch_size"] == 32

@@ -18,16 +18,19 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from datetime import datetime
 
 __all__ = [
     "PageXMLError",
     "PageStats",
+    "Recognition",
     "TextLineBox",
     "rewrite_image_filename",
     "image_filename",
     "line_texts",
     "line_boxes",
     "page_stats",
+    "recognition",
     "has_transcription",
     "parse_points",
 ]
@@ -90,6 +93,70 @@ def _own_text(line: ET.Element) -> str:
                 words.append(uni.text.strip())
                 break
     return " ".join(words)
+
+
+#: How long after the recogniser's own time stamp a page may have been saved and
+#: still count as never touched. Not a guess: over the 5,433 pages of the German
+#: evaluation pool that name a recogniser, 4,125 were last changed within two
+#: minutes of its run, none between two and five, and the next ones hours or days
+#: later. Anything from 2 to 5 cuts in the same place.
+UNTOUCHED_MINUTES = 3.0
+
+_METADATA_RE = re.compile(r"<(?:\w+:)?Metadata\b.*?</(?:\w+:)?Metadata>", re.DOTALL)
+_CREATOR_RE = re.compile(r"<(?:\w+:)?Creator>(.*?)</", re.DOTALL)
+_LAST_CHANGE_RE = re.compile(r"<(?:\w+:)?LastChange>\s*(.*?)\s*</", re.DOTALL)
+#: ``prov=READ-COOP:name=PyLaia@TranskribusPlatform:version=2.6.0:model_id=42143:lm=none:date=26_10_2023_17:14``
+_RECOGNISER_RE = re.compile(
+    r"name=(?P<name>[^:\n]+):[^\n]*?model_id=(?P<model>\d+)[^\n]*?"
+    r"date=(?P<date>\d\d_\d\d_\d{4}_\d\d:\d\d)")
+
+
+@dataclass(frozen=True)
+class Recognition:
+    """The recogniser Transkribus ran on a page, and how long after it the page
+    was last saved."""
+
+    model: str
+    minutes_to_last_change: float
+
+    @property
+    def untouched(self) -> bool:
+        """Nobody saved the page after the model wrote it: the text **is** the model's."""
+        return abs(self.minutes_to_last_change) <= UNTOUCHED_MINUTES
+
+
+def recognition(xml_text: str) -> Recognition | None:
+    """Which model wrote this page's text, if the PageXML says so.
+
+    Transkribus notes a recogniser run in ``Metadata/Creator`` with its time, and
+    the time of the last save in ``LastChange``. The note stays when somebody
+    corrects the page afterwards; the two times then differ. When they are the
+    same the page was never opened again, and its "ground truth" is raw
+    recogniser output, whatever the collection is called.
+
+    ``None`` means **not known**, not "written by a person": most pages carry no
+    such note (an older recogniser, a layout-only run, another editor), and
+    nothing in the file can tell which of those it was. The transcript status is
+    no help either, it reads ``IN_PROGRESS`` on corrected pages as well.
+
+    The note gives local time without an offset. ``LastChange`` writes the same
+    wall clock and labels it ``Z`` in older exports and ``+02:00`` in newer ones,
+    so the offset is ignored rather than applied.
+    """
+    meta = _METADATA_RE.search(xml_text)
+    if meta is None:
+        return None
+    creator, changed = _CREATOR_RE.search(meta[0]), _LAST_CHANGE_RE.search(meta[0])
+    runs = list(_RECOGNISER_RE.finditer(creator[1])) if creator else []
+    if not runs or not changed:
+        return None
+    try:
+        ran = datetime.strptime(runs[-1]["date"], "%d_%m_%Y_%H:%M")
+        saved = datetime.fromisoformat(changed[1].replace("Z", "+00:00")).replace(tzinfo=None)
+    except ValueError:
+        return None
+    return Recognition(f"{runs[-1]['name']} {runs[-1]['model']}",
+                       (saved - ran).total_seconds() / 60)
 
 
 def image_filename(xml_text: str) -> str:

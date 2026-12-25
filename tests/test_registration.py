@@ -69,6 +69,9 @@ EVERY_FIELD = {
     #: registers a line model.
     "level": "line", "lines_per_crop": 4, "crop_scale": 2.0,
     "vllm_args": ["--chat-template-content-format", "string"], "startup_timeout_s": 900,
+    #: kraken only, so a vllm model carries none; the key is here so the set of
+    #: fields stays complete (test_the_decoder_lm_follows_the_gateways_rules).
+    "decoder_lm": None,
     "training_datasets": ["10.5281/zenodo.1234567"],
     "description": "Qwen3-VL fine-tuned on Thun missives",
     #: Measured on the gateway (serving#130); a runner never writes it.
@@ -795,7 +798,7 @@ def test_a_registration_with_a_venv_can_be_written_and_then_enabled(root: Path):
 
 
 def test_the_pinned_field_list_is_the_one_the_gateway_has_today():
-    """Both sides at 29 fields, and the fixture says which commit it was copied
+    """Both sides at 30 fields (``decoder_lm``, serving#310), and the fixture says which commit it was copied
     from — the failure mode this pin exists for is two stale copies agreeing.
 
     The copy from 21.09. had 22 and was a month behind when #259 refreshed it:
@@ -804,9 +807,10 @@ def test_the_pinned_field_list_is_the_one_the_gateway_has_today():
     is for — nothing here compares a fixture against the gateway, only against
     :class:`Registration`."""
     fields = gateway_fields()
-    assert len(fields) == 29
+    assert len(fields) == 30
     assert fields[fields.index("prompt") + 1:fields.index("training_datasets")] == [
-        "vllm_venv", "max_num_seqs", "vllm_args", "startup_timeout_s", "weights_digest"]
+        "vllm_venv", "max_num_seqs", "vllm_args", "startup_timeout_s", "decoder_lm",
+        "weights_digest"]
     assert fields[fields.index("max_pixels") + 1:fields.index("residency")] == [
         "lines_per_crop", "crop_scale"]
 
@@ -841,6 +845,28 @@ def test_the_two_launch_fields_follow_the_gateways_rules(tmp_path):
                      ({"engine": "kraken", "vllm_args": ["--enforce-eager"]}, "only meaningful"),
                      ({"engine": "vllm", "vllm_args": ["--port=9000"]}, "launcher sets"),
                      ({"engine": "vllm", "startup_timeout_s": 0}, "greater than 0")):
+        with pytest.raises(ValueError, match=why):
+            Registration.model_validate({**base, **bad})
+
+
+def test_the_decoder_lm_follows_the_gateways_rules(tmp_path):
+    """``decoder_lm`` (serving#310): kraken only, and the sources' weights add
+    up to 1 — what the gateway refuses to read is refused here first, and a
+    kraken registration carrying one survives a promotion unchanged."""
+    lm = {"sources": [{"path": "/srv/lm/a.arpa", "sha256": "a" * 64, "order": 6, "weight": 0.7},
+                      {"path": "/srv/lm/b.arpa", "sha256": "b" * 64, "order": 4, "weight": 0.3}],
+          "alpha": 0.5, "beta": 1.0, "beam": 32}
+    base = {"id": "kraken-lm-v1", "local_path": "/mnt/share/trained/kraken-lm-v1.mlmodel"}
+    ok = Registration.model_validate({**base, "engine": "kraken", "decoder_lm": lm})
+    assert ok.decoder_lm.beam == 32 and len(ok.decoder_lm.sources) == 2
+    path = write_registration(tmp_path, {**base, "engine": "kraken", "decoder_lm": lm})
+    assert set_enabled(tmp_path, "kraken-lm-v1", True) is True
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["decoder_lm"] == lm
+    one = {**lm, "sources": lm["sources"][:1]}
+    for bad, why in (({"engine": "vllm", "decoder_lm": lm}, "only served for engine kraken"),
+                     ({"engine": "kraken", "decoder_lm": one}, "add up to 0.7, not 1"),
+                     ({"engine": "kraken", "decoder_lm": {**lm, "alpha": 0}}, "greater than 0"),
+                     ({"engine": "kraken", "decoder_lm": {**lm, "sources": []}}, "at least 1")):
         with pytest.raises(ValueError, match=why):
             Registration.model_validate({**base, **bad})
 

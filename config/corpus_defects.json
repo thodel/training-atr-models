@@ -106,6 +106,108 @@
           "note": "CER 0.698 on its own split. Stored but never registered and never served — vLLM 0.11 with transformers 4.57 had no `qwen3_5`, and the adapters were deliberately kept out of the overlay so `merge_loras.py` would not fail for everyone (docs/UBELIX_PLAN.md §16). No retrain of this arm exists or is planned; the medieval retrain was qwen3vl-medieval-german-v3, a different family and size, not this model's own v2."
         }
       }
+    },
+    {
+      "id": "uncorrected-recogniser-output",
+      "issue": "agentic_historian#959",
+      "title": "Uncorrected recogniser output in the training pages",
+      "fixed_by": {
+        "repo": "training-atr-models",
+        "commit": "98c4d22",
+        "date": "2026-12-16"
+      },
+      "what": [
+        "Some collections exported from Transkribus contain pages nobody corrected",
+        "after the text recognition. Their PageXML names the model and the minute it",
+        "ran, and LastChange is that same minute: the \"ground truth\" is a model's raw",
+        "output. `materialize` took it like any other page.",
+        "",
+        "The fix leaves such pages out (`pagexml.recognition`). Pages that name no",
+        "recogniser cannot be checked this way and are kept."
+      ],
+      "evidence": [
+        "German evaluation pool, 12,301 pages: 4,125 last saved within two minutes of",
+        "the recogniser run, none between two and five. 3,595 of them are Rats- und",
+        "Richtebücher (of 3,940 pages), 342 AAEB, 188 Bullinger.",
+        "",
+        "Checked against the image: 15 pages of TrHtr 51170, all unusable (\"ven vus dom",
+        "kuramast ende\" for \"Von vns dem Burgermeister vnd\"); 19 pages of other models,",
+        "up to four lines each: the PyLaia text of the Rats- und Richtebücher is",
+        "readable with wrong words in most lines, Bullinger nearly right.",
+        "",
+        "german-medieval-v1: 250 of 769 validation pages, 1 of 695 test pages. Numbers",
+        "measured on the test split stand; checkpoints selected on the validation",
+        "split were selected partly by agreement with another model.",
+        "",
+        "How much the affected models lose by it has not been measured."
+      ],
+      "models": {
+        "kraken-medieval-german-v2": {
+          "status": "retrain_pending",
+          "where": "HuggingFace (public), share",
+          "note": "Corpus with the Rats- und Richtebücher: 2,655 of the 8,978 training pages of the German pool are raw output."
+        },
+        "qwen3vl-medieval-german-v3": {
+          "status": "retrain_pending",
+          "where": "HuggingFace (public), share",
+          "note": "Corpus with the Rats- und Richtebücher: 2,655 of the 8,978 training pages of the German pool are raw output."
+        },
+        "ladder-med-qwen35-9b-v2": {
+          "status": "retrain_pending",
+          "where": "share, trained-ubelix/",
+          "note": "Corpus with the Rats- und Richtebücher: 2,655 of the 8,978 training pages of the German pool are raw output."
+        },
+        "kraken-medieval-finetune-vs-scratch-02-r1-04da08b11c69": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Corpus with the Rats- und Richtebücher: 2,655 of the 8,978 training pages of the German pool are raw output."
+        },
+        "trocr-german-kurrent-xvi-xix-full-v1": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "1,465 of 13,606 training pages are raw output (11 %), counted in the corpus of trocr-german-kurrent-xvi-xix-full-v1."
+        },
+        "trocr-german-kurrent-xvi-xix-v2": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        },
+        "trocr-german-kurrent-xvi-xix-from-kurrent-v2": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        },
+        "qwen3.5-4b-german-kurrent-xvi-xix-page-v1": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        },
+        "qwen3.5-4b-german-kurrent-xvi-xix-page-v2": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        },
+        "qwen3.5-4b-german-kurrent-xvi-xix-line-v2": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        },
+        "qwen3.5-4b-german-kurrent-xvi-xix-mixed-v1": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        },
+        "qwen3.5-4b-german-kurrent-xvi-xix-blb-page-v1": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        },
+        "olmocr2-7b-german-kurrent-xvi-xix-blb-page-px4m-native-v1": {
+          "status": "retrain_pending",
+          "where": "share",
+          "note": "Trained on a selection of the same collections; the share of raw pages in this run was not counted."
+        }
+      }
     }
   ]
 }

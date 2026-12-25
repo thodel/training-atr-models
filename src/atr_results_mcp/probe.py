@@ -1719,6 +1719,36 @@ def live(paths: Paths, host: Optional[str] = None) -> Dict[str, Any]:
                     "and pid on host are how to tell"}
 
 
+def _files(root: Path) -> Dict[str, os.stat_result]:
+    return {f.relative_to(root).as_posix(): f.stat() for f in root.rglob("*") if f.is_file()}
+
+
+def weights_on_scratch(paths: Paths, now: datetime) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Each model under ``runs/trained`` on scratch: when scratch deletes it, and
+    whether ``trained-ubelix/`` on the share holds a copy of every file at its
+    size (#441). Scratch deletes files and keeps the directories, so an empty
+    one is a model it has already taken (#440): listed apart, by name."""
+    trained = paths.scratch / "runs" / "trained"
+    backup = paths.share / "trained-ubelix"
+    rows, emptied = [], []
+    for folder in sorted(p for p in trained.glob("*") if p.is_dir()):
+        files = _files(folder)
+        if not files:
+            emptied.append(folder.name)
+            continue
+        purge = datetime.fromtimestamp(max(s.st_mtime for s in files.values()),
+                                       tz=ZURICH) + SCRATCH_PURGE
+        copy = backup / folder.name
+        copied = {k: s.st_size for k, s in _files(copy).items()} if copy.is_dir() else {}
+        backed_up = all(copied.get(k) == s.st_size for k, s in files.items())
+        rows.append({"model_id": folder.name, "files": len(files),
+                     "scratch_purge_cest": _label(purge),
+                     "purge_in_days": round((purge - now).total_seconds() / 86400, 1),
+                     "backed_up": backed_up,
+                     "copy": str(copy) if backed_up else None})
+    return rows, emptied
+
+
 def deadlines(run: Runner, paths: Paths) -> Dict[str, Any]:
     now = datetime.now(tz=ZURICH)
     statuses = {job_dir.name: record.get("status") for job_dir, record in iter_jobs(paths)}
@@ -1766,10 +1796,15 @@ def deadlines(run: Runner, paths: Paths) -> Dict[str, Any]:
     except (ProbeError, IndexError, ValueError) as exc:
         # Not measured is not "fine": the answer carries the reason (#165).
         disk_why = "df could not be read: %s" % (exc or exc.__class__.__name__)
+    weights, emptied = weights_on_scratch(paths, now)
     return {"now_cest": _label(now), "artefacts": artefacts, "scratch_purge": purge,
+            "weights": weights, "weights_emptied": emptied,
             "home": disk, "home_why": disk_why,
             "note": "at_risk: an unpinned artefact within 2 days of expiry whose claimant "
-                    "is still preparing/training/queued and not superseded"}
+                    "is still preparing/training/queued and not superseded. weights: "
+                    "backed_up false means the model is on scratch only and goes at "
+                    "scratch_purge_cest (#441); weights_emptied: models scratch already "
+                    "took (#440)"}
 
 
 def log(paths: Paths, slurm_job_id: str, lines: int = 40) -> Dict[str, Any]:

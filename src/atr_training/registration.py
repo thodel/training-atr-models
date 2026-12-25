@@ -180,6 +180,41 @@ class VramMeasurement(BaseModel):
     note: str | None = None
 
 
+class DecoderLmSource(BaseModel):
+    """The gateway's ``DecoderLmSource`` (serving#309/#310), field for field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: On the host that runs the kraken engine.
+    path: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    order: int = Field(ge=1, le=14)
+    weight: float = Field(default=1.0, gt=0, le=1)
+
+
+class DecoderLm(BaseModel):
+    """The gateway's ``DecoderLm`` (serving#309/#310), field for field.
+
+    Never written by a runner: set by hand on validation pages, for one kraken
+    model. Here so that a registration carrying one is one ``set_enabled`` can
+    still rewrite, as with :class:`VramMeasurement`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    sources: list[DecoderLmSource] = Field(min_length=1, max_length=2)
+    alpha: float = Field(gt=0)
+    beta: float
+    beam: int = Field(ge=1, le=1024)
+
+    @model_validator(mode="after")
+    def _shares_add_up(self) -> "DecoderLm":
+        total = sum(s.weight for s in self.sources)
+        if abs(total - 1) > 1e-6:
+            raise ValueError(f"the weights of the sources add up to {total:g}, not 1")
+        return self
+
+
 class Registration(BaseModel):
     """One trained model, as the gateway's ``ModelSpec`` reads it.
 
@@ -266,6 +301,9 @@ class Registration(BaseModel):
     #: Seconds a cold start may take before the gateway gives up; None = the
     #: gateway's box-wide default.
     startup_timeout_s: int | None = Field(default=None, gt=0)
+    #: kraken only: the language model this recogniser may be decoded with
+    #: (serving#309). Set by hand, never by a runner; see :class:`DecoderLm`.
+    decoder_lm: DecoderLm | None = None
     #: The weights' identity (#259, serving#200): sha256 over the hashed files'
     #: lines, with ``host`` and ``measured_at``. Measured at the promotion gate
     #: on the file the gate just proved servable, and written in the same
@@ -326,6 +364,9 @@ class Registration(BaseModel):
             if self.vllm_args:
                 raise ValueError(
                     f"model {self.id!r}: vllm_args is only meaningful for engine vllm")
+        # The gateway's own rule (ModelSpec._check_decoder_lm).
+        if self.decoder_lm is not None and self.engine != "kraken":
+            raise ValueError(f"model {self.id!r}: decoder_lm is only served for engine kraken")
         owned = {a.split("=", 1)[0] for a in self.vllm_args or ()} & LAUNCHER_OWNED_ARGS
         if owned:
             raise ValueError(

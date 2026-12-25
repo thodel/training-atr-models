@@ -35,6 +35,26 @@ many hands instead of a few manuscripts deeply; pages of a held-out document
 beyond the cap are **dropped, never returned to train** (86 for test, 1,773 for
 val), because recycling them would put the same hand on both sides.
 
+### Uncorrected recogniser output in it (found 16.12.2026)
+
+250 of the 769 **validation** pages and 1 of the 695 **test** pages hold the raw
+output of a Transkribus model that nobody corrected, and so do 2,655 of the 8,978
+pages of `shard_00`. `materialize` leaves such pages out now
+(`pagexml.recognition`, defect `uncorrected-recogniser-output`).
+
+- Numbers on the test split stand.
+- A checkpoint chosen on the validation split was chosen partly by agreement with
+  that model. Use the cleaned list for new runs.
+- The original lists stay as they are: published numbers were measured on them.
+  Rebuilding the pool from the hub no longer yields these pages, so a rebuilt set
+  differs from v1 and must not carry its name.
+
+Cleaned lists and records of what was dropped, written by
+`scripts/check_gt_provenance.py`:
+`/mnt/wbkolleg_dh_1/Textrecognition_Training/eval_sets/gt-provenance-20261216/`
+(`german-medieval-v1`: 6,323 / 519 / 694 pages for shard_00 / val / test, and the
+three lists of `trocr-german-kurrent-xvi-xix-full-v1`).
+
 ### Where it lives
 
 | | |
@@ -577,6 +597,38 @@ read from it): `cd ~/training-atr-models && git pull`.
    `uncheckable` and `gone` are all reasons not to submit the GPU stage.
    `reserved_pages` in the record should have grown past the October corpus's
    1318, by the pages of the 130 new documents.
+
+5. **A line arm needs the lines of these pages** (agentic_historian#903, #59).
+   `vlm-pages-test` holds whole pages, and the evaluator reads every row's
+   `image` as it is: `rescore_on_shared_draw` would hand a line arm (such as
+   `qwen3.5-4b-german-kurrent-xvi-xix-line-v2`) whole pages at its line pixel
+   budget, and that CER measures nothing it was trained to do. Its own corpus
+   has no line of these documents — they are reserved — so
+   `scripts/lines_of_pages.py` has nothing to join. `scripts/build_line_benchmark.py`
+   cuts them from the frozen pages by the training rule (`line_samples`, the
+   same lines `eval_granularity.py --page-set` reads at its line level) and
+   writes crops, `lines.jsonl` with each row's `page` — the documents
+   `--heldout` compares — and `benchmark.json`, beside the page set, which it
+   leaves untouched. Once per side, in the image, CPU only:
+
+   ```bash
+   OUT=/storage/research/wbkolleg_dh_1/Textrecognition_Training/eval_sets/german-kurrent-xvi-xix-v1
+   apptainer exec --bind /storage/research --env PYTHONPATH=$PWD/src ~/ubelix/vlm-train.sif \
+     python scripts/build_line_benchmark.py --page-set $OUT/vlm-pages-test --out $OUT/vlm-lines-test
+   ```
+
+   Then the line arm, held out:
+
+   ```bash
+   JOB=<line arm id> DRAW_FILE=$OUT/vlm-lines-test/lines.jsonl DATA_ROOT=$OUT/vlm-lines-test \
+     LABEL=german-kurrent-xvi-xix-v1-test-lines HELDOUT=1 \
+     ubelix/submit.sh ubelix/rescore_on_shared_draw.sbatch -- --time=<…>
+   ```
+
+   A `--draw-file` lifts the run's `eval_samples` to every line of it, so the
+   time is the line count's, not 200 samples'. The number is a line CER on the
+   pages page-v2 reads whole: the two sit side by side per level, they do not
+   stand in for each other.
 
 ---
 

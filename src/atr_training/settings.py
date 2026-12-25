@@ -170,6 +170,14 @@ class TrainerSettings(BaseSettings):
     #: ``_write_registration``) rather than served as a path idhefix cannot open.
     #: Absolute, for the reason ``registry_root`` is.
     trained_root: Path = Path.home() / "atr-cache" / "trained"
+    #: Where a Slurm job copies its weights on the share before it ends (#441):
+    #: ``/storage/research/wbkolleg_dh_1/Textrecognition_Training/trained-ubelix``,
+    #: set by the UBELIX sbatch files. Scratch deletes files after 30 days, and
+    #: on 06.12.2026 it took the weights of every run nobody had copied by hand
+    #: (#440). Unset on a trainer that registers into ``trained_root`` itself;
+    #: unset on a Slurm job, its record says the weights are on scratch only.
+    #: Empty counts as unset.
+    share_backup_root: Path | None = None
     #: A weights directory under ``trained_root`` without ``metadata.json`` is
     #: removed only once nothing in it has changed for this many hours. A
     #: registration writes ``metadata.json`` LAST, so a directory in the middle of
@@ -289,6 +297,17 @@ class TrainerSettings(BaseSettings):
                     else "on the share, at the path idhefix mounts it too")
             raise ValueError(f"{info.field_name} must be an absolute path ({what}), "
                              f"got {value!r}")
+        return value
+
+    @field_validator("share_backup_root", mode="before")
+    @classmethod
+    def _share_backup_root_is_absolute(cls, value):
+        # Empty is "no backup", not the cwd. A relative root would scatter the
+        # copies across whatever directory a job started in.
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        if not Path(str(value)).is_absolute():
+            raise ValueError(f"share_backup_root must be an absolute path on the share, got {value!r}")
         return value
 
     @field_validator("models_config", mode="before")

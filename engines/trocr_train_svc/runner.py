@@ -40,6 +40,7 @@ from loguru import logger
 
 from atr_training.contracts import Metrics, StageRecord, TrainJob, utcnow
 from atr_training.cropping import write_crops
+from atr_training.gateway_gate import GatewayGate
 from atr_training.manifests import read_manifest
 from atr_training.registration import weights_mib
 from atr_training.runner_base import BasePipeline, StageFailed, run_job
@@ -54,8 +55,14 @@ from atr_training.vlm_dataset import samples_for, write_jsonl
 __all__ = ["Pipeline", "main"]
 
 
-class Pipeline(BasePipeline):
-    """Executes one TrOCR fine-tuning job."""
+class Pipeline(GatewayGate, BasePipeline):
+    """Executes one TrOCR fine-tuning job.
+
+    The promotion gate comes from :class:`~atr_training.gateway_gate.GatewayGate`,
+    as for kraken: the TrOCR engine loads a registered ``local_path`` directly
+    since serving-atr-inference#282, so the gate can read a held-out page through
+    the gateway (#37).
+    """
 
     engine = "trocr"
 
@@ -160,7 +167,8 @@ class Pipeline(BasePipeline):
         """Copy the checkpoint out of local scratch and register it on the share.
 
         Registered **disabled**: registering is not evidence that the gateway can
-        serve it. The promotion gate (#36) flips it after one real recognition.
+        serve it. The promotion gate (#36, :class:`GatewayGate`) flips it after one
+        real recognition through the gateway.
         """
         model_id = job.request.model_id
         dest_dir = self.settings.trained_root / model_id
