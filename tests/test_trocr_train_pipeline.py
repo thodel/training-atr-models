@@ -192,13 +192,14 @@ class _Runner:
         raise AssertionError(f"{flag} was never passed (commands: {self.commands})")
 
 
-def _run_trocr(tmp_path, registry_root):
+def _run_trocr(tmp_path, registry_root, **settings_update):
     settings = TrainerSettings(
         jobs_root=tmp_path / "training", trained_root=tmp_path / "trained",
         registry_root=registry_root,
         checkpoint_root=tmp_path / "scratch" / "checkpoints",
         min_free_disk_gb=0.0, gpu=1,
-        artefact_cache=False, artefact_cache_root=tmp_path / "artefacts")
+        artefact_cache=False, artefact_cache_root=tmp_path / "artefacts",
+        **settings_update)
     store = JobStore(settings.jobs_root, host_id=settings.host_id)
     runner = _Runner()
     Pipeline = importlib.import_module("trocr_train_svc.runner").Pipeline
@@ -278,3 +279,94 @@ def test_the_data_root_is_the_job_root_not_the_manifests_directory(trocr_run):
     assert root == store.paths(job.id).root
     assert root == manifest.parent.parent
     assert list(read_jsonl(manifest))[0].image.startswith("data/")
+
+
+# ── #37: the promotion gate ─────────────────────────────────────────────────
+#
+# Until #37 a trained TrOCR model stayed `enabled: false` for good: the backend
+# kept the base class's refusal ("no promotion gate"), and every TrOCR model the
+# gateway serves was enabled by hand. Since serving-atr-inference#282 the TrOCR
+# engine loads a registered `local_path`, so the gate kraken has can run here too.
+
+
+def _gateway(monkeypatch, text="Item ontfaen van Janne"):
+    """A gateway that answers the gate with ``text``; records what it was asked."""
+    import atr_training.gateway_gate as gateway_gate
+
+    asked: list[tuple[str, Path]] = []
+
+    def recognizer(url, key):
+        def recognize(model_id, image):
+            asked.append((model_id, Path(image)))
+            return text
+        return recognize
+
+    monkeypatch.setattr(gateway_gate, "http_recognizer", recognizer)
+    return asked
+
+
+def test_the_trocr_backend_has_the_gate_kraken_has_and_the_vlm_backend_has_not():
+    from atr_training.gateway_gate import GatewayGate
+    from atr_training.runner_base import BasePipeline
+
+    trocr = importlib.import_module("trocr_train_svc.runner").Pipeline
+    kraken = importlib.import_module("kraken_train_svc.runner").Pipeline
+    vlm = importlib.import_module("vlm_train_svc.runner").Pipeline
+    assert trocr._promote is GatewayGate._promote
+    assert kraken._promote is GatewayGate._promote
+    assert vlm._promote is not GatewayGate._promote
+    assert vlm._promote is not BasePipeline._promote  # it explains merge_loras instead
+
+
+def test_a_trocr_model_that_reads_a_held_out_page_is_enabled(tmp_path, monkeypatch):
+    from atr_training.registration import read_registration
+
+    asked = _gateway(monkeypatch)
+    (tmp_path / "registry").mkdir()
+    job, store, _ = _run_trocr(tmp_path, tmp_path / "registry", gateway_api_key="k")
+
+    assert job.status == "completed", job.error
+    assert job.promoted is True, job.promotion_reason
+    spec = read_registration(tmp_path / "registry", "trocr-pin-v1")
+    assert spec.enabled is True
+    assert spec.weights_digest is not None
+    assert [f.name for f in spec.weights_digest.files] == ["pytorch_model.bin"]
+    # One request, for this model, with a whole page from the run's own val split:
+    # the gateway segments it and reads the lines through the model under test.
+    [(model_id, image)] = asked
+    assert model_id == "trocr-pin-v1"
+    assert image.suffix == ".jpg"
+    val_pages = (store.paths(job.id).data / "pages_val.lst").read_text().split()
+    assert any(Path(p).stem == image.stem for p in val_pages)
+
+
+def test_a_trocr_model_that_returns_no_text_stays_disabled(tmp_path, monkeypatch):
+    from atr_training.registration import read_registration
+
+    _gateway(monkeypatch, text="  ")
+    (tmp_path / "registry").mkdir()
+    job, _, _ = _run_trocr(tmp_path, tmp_path / "registry", gateway_api_key="k")
+
+    assert job.status == "completed", job.error   # a failed gate never fails a run
+    assert job.promoted is False
+    assert "returned no text" in job.promotion_reason
+    assert read_registration(tmp_path / "registry", "trocr-pin-v1").enabled is False
+
+
+def test_a_trocr_model_below_the_threshold_is_not_asked_about(tmp_path, monkeypatch):
+    """#313 holds for TrOCR too: the fake evaluation reports CER 0.21, which is
+    79 % character accuracy, so a threshold of 80 refuses before any request."""
+    asked = _gateway(monkeypatch)
+    (tmp_path / "registry").mkdir()
+    job, _, _ = _run_trocr(tmp_path, tmp_path / "registry", gateway_api_key="k",
+                           promote_min_accuracy=80.0)
+
+    assert job.promoted is False
+    assert "below the 80.00% promotion threshold" in job.promotion_reason
+    assert asked == []
+
+
+def test_without_a_gateway_key_a_trocr_model_stays_disabled_and_says_why(trocr_run):
+    job, _, _ = trocr_run
+    assert job.promoted is False
+    assert "ATR_TRAIN_GATEWAY_API_KEY" in job.promotion_reason

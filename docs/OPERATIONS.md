@@ -280,7 +280,7 @@ YAML on stdin.
 ## Promoting by hand
 
 A registered model that is still `enabled: false` is not in `/models`. That is
-where every trocr and vllm model ends, a kraken model whose gate failed, and
+where every vllm model ends, a kraken or trocr model whose gate failed, and
 any model whose `char_accuracy` is below `ATR_TRAIN_PROMOTE_MIN_ACCURACY` (79 by
 default, #313) or unmeasured (`promoted: false`; `promotion_reason` on the
 record says why). The threshold is not checked again here: promoting a model

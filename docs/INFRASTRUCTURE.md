@@ -56,6 +56,7 @@ flowchart TB
   venvs -- "checkpoints · TMPDIR · corpus cache" --> local
   venvs -- "weights · trained/ID.yaml" --> share
   k -- "promotion gate /ocr" --> gw
+  t -- "promotion gate /ocr" --> gw
   hf -- "datasets and base models<br/>downloaded in prepare into hf_hub" --> share
   venvs -- "uploads: trained models, page datasets<br/>private · by hand or auto-publish" --> hf
 ```
@@ -63,8 +64,9 @@ flowchart TB
 - The service **supervises and does not train**. Each job runs as a detached
   child process in its engine's venv, so a restart of the service does not
   stop a run.
-- Only kraken jobs call back to the gateway. The promotion gate exists for
-  kraken only (see [below](#from-a-trained-model-to-models)).
+- Only kraken and TrOCR jobs call back to the gateway. The promotion gate
+  exists for those two engines (see [below](#from-a-trained-model-to-models)).
+  A VLM adapter has to be merged first.
 - The handover to serving is **two files on the share**: the weights directory
   and `registry/trained/ID.yaml`. No network call hands a model over.
 - **Hugging Face is the only outside source and sink of data.** `prepare`
@@ -421,10 +423,10 @@ the serving document.
    |---|---|
    | kraken | posts the first held-out validation page to `ATR_TRAIN_GATEWAY_URL/ocr` with `X-ATR-Promotion-Gate: 1`. That header lets the gateway serve this still-disabled registration to the gate only. Non-empty text rewrites **only** `enabled` to `true` in that one file. The gateway reads `trained/` at most every 5 s, and CIFS attribute caching adds a delay, so the first request always gets `404 unknown model`. The gate asks again every 10 s for up to 90 s (`ATR_TRAIN_GATEWAY_REGISTRY_RETRY_S`, `…_WAIT_S`). Any other failure is not retried. Without `ATR_TRAIN_GATEWAY_API_KEY` it does not run |
    | vllm | never promotes here: vLLM 0.11 cannot serve an adapter that touches the vision tower, so it has to be merged first with `scripts/merge_loras.py` in the serving repo |
-   | trocr | no gate in this repo; the model stays registered but disabled |
+   | trocr | the same gate as kraken, same code (`atr_training.gateway_gate`, #37). The page is a whole page too: the gateway segments it through kraken and reads its lines with the model under test, which is the path every caller of a trained TrOCR model takes. It works since the TrOCR engine loads a registration's `local_path` (serving-atr-inference#282) |
 
    A model that the gate did not promote stays registered but disabled: every
-   trocr and vllm model, and a kraken model whose gate failed. It reaches
+   vllm model, and a kraken or trocr model whose gate failed. It reaches
    `/models` only when someone promotes it by hand
    ([OPERATIONS.md](OPERATIONS.md#promoting-by-hand)), a vllm model only after
    the merge.

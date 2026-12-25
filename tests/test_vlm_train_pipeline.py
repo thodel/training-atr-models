@@ -212,7 +212,10 @@ def test_the_lifecycle_matches_the_kraken_backend(store, settings):
     assert [s.name for s in run_pipeline(
         store, settings, FakeSource({"train": 4, "eval": 2}), FakeRunner()).stages] == \
         ["prepare", "compile", "train", "test", "register"]
-    assert Pipeline.__mro__[1] is KrakenPipeline.__mro__[1]  # the same BasePipeline
+    from atr_training.runner_base import BasePipeline
+
+    # the same BasePipeline; kraken has the gateway gate in front of it (#37)
+    assert Pipeline.__mro__[1] is BasePipeline and BasePipeline in KrakenPipeline.__mro__
 
 
 # ── compile: samples and crops ──────────────────────────────────────────────

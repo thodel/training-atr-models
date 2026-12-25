@@ -101,7 +101,9 @@ resamples, seed 42):
 
 ## Open
 
-* **T5:** serving. `trocr_svc` in serving-atr-inference refuses trained models
-  so far, and the promotion gate does not run for trocr
-  ([INFRASTRUCTURE.md](INFRASTRUCTURE.md)).
-* No peak memory has been measured for a trocr run.
+* Peak GPU memory is on the job records (`progress.peak_gpu_mib`), not yet in a
+  rule: `trocr-base` fine-tunes at batch 8 took **6,830 MiB** of their own in all
+  three runs that recorded it (`…from-kurrent-v2` and `…-v2` of 26.10., sharing
+  card 1 at 13,675 MiB; `…full-v1` of 27.10., alone at 6,839 MiB). The trainer
+  reserves 12,000 MB for a trocr job (INFRASTRUCTURE.md), so that reservation is
+  safe for `base` at batch 8; a `large` model or a bigger batch is unmeasured.
